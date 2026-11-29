@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'next/navigation';
+import { ReelSessions } from './reel-sessions';
 
 interface CalendarStatus {
   configured: boolean;
@@ -473,6 +474,8 @@ export function SettingsClient({ initialStatus, initialConfig, initialGeminiConf
           </div>
         </div>
       </section>
+
+      <ReelSessions />
     </div>
   );
 }

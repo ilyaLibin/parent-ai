@@ -5,7 +5,8 @@
   "main": "src/index.ts",
   "scripts": {
     "build": "tsc",
-    "dev": "tsc --watch"
+    "dev": "tsc --watch",
+    "test": "DB_PATH=$(mktemp -d)/t.db node --import tsx --test src/*.test.ts"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "^6.7.16",

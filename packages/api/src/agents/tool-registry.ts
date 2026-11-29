@@ -25,6 +25,7 @@ import { createCalendarEvent as createGCalEvent, listEvents as listGCalEvents } 
 import { createTask as createGTask, listTasks as listGTasks, getTask as getGTask } from '../services/google-tasks.service.js';
 import { kavanuToolDefinitions, kavanuToolImplementations, type ToolContext } from './kavanu.tools.js';
 import { harelToolDefinitions, harelToolImplementations } from './harel.tools.js';
+import { recipeToolDefinitions, recipeToolImplementations } from './recipe.tools.js';
 
 const FAMILY_TIMEZONE = 'Asia/Jerusalem';
 
@@ -412,6 +413,7 @@ export const toolDefinitions: FunctionDeclaration[] = [
   },
   ...kavanuToolDefinitions,
   ...harelToolDefinitions,
+  ...recipeToolDefinitions,
 ];
 
 const toolImplementations: Record<string, (args: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>> = {
@@ -694,6 +696,7 @@ const toolImplementations: Record<string, (args: Record<string, unknown>, ctx: T
 
   ...kavanuToolImplementations,
   ...harelToolImplementations,
+  ...recipeToolImplementations,
 };
 
 export async function executeTool(name: string, args: Record<string, unknown>, ctx: ToolContext = {}): Promise<unknown> {

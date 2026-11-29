@@ -71,3 +71,31 @@ export async function sendTelegram(
   }
   console.log('[telegram] Message sent successfully');
 }
+
+type InlineKeyboard = { text: string; callback_data: string }[][];
+
+async function sendRaw(body: Record<string, unknown>): Promise<void> {
+  if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) {
+    throw new Error('TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set in .env');
+  }
+  const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, ...body }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    console.error(`[telegram] Send failed: ${res.status} ${text}`);
+    throw new Error(`Telegram API error ${res.status}: ${text}`);
+  }
+}
+
+/** Plain text (no parse_mode) — for untrusted content such as recipe text. */
+export async function sendTelegramPlain(text: string): Promise<void> {
+  await sendRaw({ text });
+}
+
+/** Plain text with inline buttons, e.g. ci:<id> checklist rows handled by the bot. */
+export async function sendTelegramWithKeyboard(text: string, inlineKeyboard: InlineKeyboard): Promise<void> {
+  await sendRaw({ text, reply_markup: { inline_keyboard: inlineKeyboard } });
+}

@@ -1,0 +1,164 @@
+import { Hono } from 'hono';
+import { createReadStream, existsSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { randomUUID } from 'node:crypto';
+import { getRecipe, searchRecipes, listRecipeTags, deleteRecipe, listRecipesForFeed, createChecklistItem, deleteChecklistItems } from '@parent-ai/shared';
+import { parseRange, seededShuffle, feedItems, buildCookMessages, MAX_CHECKLIST_BUTTONS } from '../services/recipe.feed.js';
+import { sendTelegramPlain, sendTelegramWithKeyboard } from '../services/telegram.service.js';
+import { importRecipe, recipeDir, RecipeImportError } from '../services/recipe.service.js';
+import { fetcherSessions, fetcherPutSession, fetcherDeleteSession } from '../services/fetcher.client.js';
+
+const recipes = new Hono();
+
+const SITES = new Set(['instagram', 'facebook']);
+const MAX_COOKIES_BYTES = 100 * 1024;
+const IMAGE_RE = /^[a-z0-9-]+\.jpg$/;
+
+recipes.post('/recipes/import', async (c) => {
+  const body = await c.req.json<{ url?: unknown; force?: unknown }>().catch(() => ({} as { url?: unknown; force?: unknown }));
+  if (typeof body.url !== 'string' || !body.url.trim()) return c.json({ error: 'bad_request' }, 400);
+  try {
+    return c.json(await importRecipe(body.url, { force: body.force === true }));
+  } catch (err) {
+    if (err instanceof RecipeImportError) {
+      return c.json({ error: err.code, ...(err.site ? { site: err.site } : {}) }, err.code === 'fetcher_down' ? 503 : 422);
+    }
+    throw err;
+  }
+});
+
+recipes.get('/recipes', (c) => {
+  const tags = c.req.queries('tag') ?? [];
+  const limit = c.req.query('limit') ? Number(c.req.query('limit')) : undefined;
+  return c.json({ recipes: searchRecipes({ query: c.req.query('q'), tags, limit }) });
+});
+
+recipes.get('/recipes/tags', (c) => c.json({ tags: listRecipeTags() }));
+
+// Swipe feed: every matching recipe, shuffled by a per-session seed so the order is
+// stable while scrolling and fresh each time the feed opens.
+recipes.get('/recipes/feed', (c) => {
+  const tags = c.req.queries('tag') ?? [];
+  const seed = c.req.query('seed') || randomUUID();
+  return c.json({ recipes: feedItems(seededShuffle(listRecipesForFeed({ tags }), seed)) });
+});
+
+// Session management for the Settings page — passed straight through to the fetcher,
+// which alone stores the cookies. Never logged or kept here.
+recipes.get('/recipes/sessions', async (c) => {
+  try {
+    const { status, data } = await fetcherSessions();
+    return c.json(data as object, status as 200);
+  } catch {
+    return c.json({ error: 'fetcher_down' }, 503);
+  }
+});
+
+recipes.put('/recipes/sessions/:site', async (c) => {
+  const site = c.req.param('site');
+  if (!SITES.has(site)) return c.json({ error: 'bad_request' }, 400);
+  const raw = await c.req.text();
+  if (raw.length > MAX_COOKIES_BYTES * 2) return c.json({ error: 'File is too large for a cookies.txt.' }, 400);
+  let cookies: unknown;
+  try {
+    cookies = (JSON.parse(raw) as { cookies?: unknown }).cookies;
+  } catch {
+    return c.json({ error: 'bad_request' }, 400);
+  }
+  if (typeof cookies !== 'string') return c.json({ error: 'Paste the cookies.txt contents.' }, 400);
+  try {
+    const { status, data } = await fetcherPutSession(site, cookies);
+    return c.json(data as object, status as 200);
+  } catch {
+    return c.json({ error: 'fetcher_down' }, 503);
+  }
+});
+
+recipes.delete('/recipes/sessions/:site', async (c) => {
+  const site = c.req.param('site');
+  if (!SITES.has(site)) return c.json({ error: 'bad_request' }, 400);
+  try {
+    const { status, data } = await fetcherDeleteSession(site);
+    return c.json(data as object, status as 200);
+  } catch {
+    return c.json({ error: 'fetcher_down' }, 503);
+  }
+});
+
+recipes.get('/recipes/:id', (c) => {
+  const recipe = getRecipe(Number(c.req.param('id')));
+  return recipe ? c.json(recipe) : c.json({ error: 'Not found' }, 404);
+});
+
+recipes.get('/recipes/:id/thumbnails/:file', (c) => {
+  const id = Number(c.req.param('id'));
+  const file = c.req.param('file');
+  if (!Number.isInteger(id) || !IMAGE_RE.test(file)) return c.json({ error: 'bad_request' }, 400);
+  const path = join(recipeDir(id), file);
+  if (!existsSync(path)) return c.json({ error: 'Not found' }, 404);
+  return c.body(readFileSync(path), 200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=86400' });
+});
+
+function recipeId(raw: string): number | null {
+  return /^\d+$/.test(raw) ? Number(raw) : null;
+}
+
+recipes.get('/recipes/:id/video', (c) => {
+  const id = recipeId(c.req.param('id'));
+  if (id === null) return c.json({ error: 'bad_request' }, 400);
+  const path = join(recipeDir(id), 'video.mp4');
+  if (!existsSync(path)) return c.json({ error: 'Not found' }, 404);
+  const size = statSync(path).size;
+  const range = parseRange(c.req.header('range'), size);
+  const common = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=86400' };
+  if (range === 'invalid') {
+    return c.body(null, 416, { ...common, 'Content-Range': `bytes */${size}` });
+  }
+  if (range === 'none') {
+    const stream = Readable.toWeb(createReadStream(path)) as ReadableStream;
+    return c.body(stream, 200, { ...common, 'Content-Length': String(size) });
+  }
+  const stream = Readable.toWeb(createReadStream(path, { start: range.start, end: range.end })) as ReadableStream;
+  return c.body(stream, 206, {
+    ...common,
+    'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
+    'Content-Length': String(range.end - range.start + 1),
+  });
+});
+
+// "I'll make this": ingredients as a tappable checklist, then the steps, to the user's chat.
+recipes.post('/recipes/:id/cook', async (c) => {
+  const id = recipeId(c.req.param('id'));
+  if (id === null) return c.json({ error: 'bad_request' }, 400);
+  const recipe = getRecipe(id);
+  if (!recipe) return c.json({ error: 'Not found' }, 404);
+  const ids = recipe.ingredients.slice(0, MAX_CHECKLIST_BUTTONS).map((ing) =>
+    createChecklistItem({ label: ing.text, entity_type: 'recipe', entity_id: String(recipe.id) }).id);
+  const { checklist, steps } = buildCookMessages(recipe, ids);
+  try {
+    await sendTelegramWithKeyboard(checklist.text, checklist.keyboard);
+  } catch (err) {
+    deleteChecklistItems(ids); // nothing reached the chat — don't leave orphan rows
+    console.error('[recipes] cook: checklist send failed:', err instanceof Error ? err.message : err);
+    return c.json({ error: 'telegram_failed' }, 502);
+  }
+  // The checklist is in the chat; a failed steps message shouldn't invite a retry that
+  // would send a second checklist.
+  try {
+    for (const message of steps) await sendTelegramPlain(message);
+  } catch (err) {
+    console.error('[recipes] cook: steps send failed:', err instanceof Error ? err.message : err);
+    return c.json({ ok: true, partial: true });
+  }
+  return c.json({ ok: true });
+});
+
+recipes.delete('/recipes/:id', (c) => {
+  const id = Number(c.req.param('id'));
+  if (!deleteRecipe(id)) return c.json({ error: 'Not found' }, 404);
+  rmSync(recipeDir(id), { recursive: true, force: true });
+  return c.json({ ok: true });
+});
+
+export { recipes };

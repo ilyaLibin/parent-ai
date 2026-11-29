@@ -207,7 +207,44 @@ db.exec(`
     checked INTEGER NOT NULL DEFAULT 0,
     created_at TEXT DEFAULT (datetime('now'))
   );
+
+  -- Recipes imported from Instagram/Facebook reels (api services/recipe.service.ts).
+  -- Content is Hebrew; caption is the raw original. Images live in <data>/recipes/<id>/.
+  CREATE TABLE IF NOT EXISTS recipes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT NOT NULL,
+    source_url TEXT NOT NULL UNIQUE,
+    source_id TEXT,
+    author TEXT,
+    caption TEXT,
+    title TEXT NOT NULL,
+    summary TEXT,
+    servings INTEGER,
+    total_minutes INTEGER,
+    cuisine TEXT,
+    ingredients_json TEXT NOT NULL,
+    steps_json TEXT NOT NULL,
+    thumbnails_json TEXT NOT NULL,
+    used_video INTEGER NOT NULL DEFAULT 0,
+    duration_sec INTEGER,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+  CREATE TABLE IF NOT EXISTS recipe_tags (
+    recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+    tag TEXT NOT NULL,
+    PRIMARY KEY (recipe_id, tag)
+  );
+  CREATE INDEX IF NOT EXISTS idx_recipe_tags_tag ON recipe_tags(tag);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_recipes_source_id ON recipes(source, source_id);
+  -- rowid = recipes.id; maintained in recipes.ts on insert/update/delete.
+  CREATE VIRTUAL TABLE IF NOT EXISTS recipes_fts USING fts5(
+    title, summary, ingredients, tags, tokenize = 'unicode61'
+  );
 `);
+
+// Migrate: recipes.has_video — reel videos are kept for the feed (older rows have none).
+const recipeColumns = db.pragma('table_info(recipes)') as { name: string }[];
+if (!recipeColumns.some((c) => c.name === 'has_video')) db.exec('ALTER TABLE recipes ADD COLUMN has_video INTEGER NOT NULL DEFAULT 0');
 
 // Migrate: add prompt column to task_runs if missing — the actual prompt/message a
 // run was fired with, so the runs list/detail can show what it was about (cron_jobs.prompt
@@ -983,6 +1020,11 @@ export function createChecklistItem(item: { label: string; entity_type?: string 
     'INSERT INTO checklist_items (label, entity_type, entity_id, checked) VALUES (?, ?, ?, ?)'
   ).run(item.label, item.entity_type ?? null, item.entity_id ?? null, item.checked ? 1 : 0);
   return rowToChecklistItem(db.prepare('SELECT * FROM checklist_items WHERE id = ?').get(result.lastInsertRowid) as ChecklistItemRow);
+}
+
+export function deleteChecklistItems(ids: number[]): void {
+  const stmt = db.prepare('DELETE FROM checklist_items WHERE id = ?');
+  db.transaction(() => { for (const id of ids) stmt.run(id); })();
 }
 
 export function getChecklistItemById(id: number): ChecklistItem | undefined {

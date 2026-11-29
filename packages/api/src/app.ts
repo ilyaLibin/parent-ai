@@ -13,6 +13,7 @@ import { googleTasks } from './routes/google-tasks.routes.js';
 import { renovation } from './routes/renovation.routes.js';
 import { checklist } from './routes/checklist.routes.js';
 import { harel } from './routes/harel.routes.js';
+import { recipes } from './routes/recipe.routes.js';
 
 const app = new Hono();
 
@@ -45,5 +46,6 @@ app.route('/', googleTasks);
 app.route('/', renovation);
 app.route('/', checklist);
 app.route('/', harel);
+app.route('/', recipes);
 
 export { app };

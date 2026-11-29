@@ -5,6 +5,7 @@ dist/
 
 data/
 auth_state/
+fetcher_state/
 *.log
 *.tsbuildinfo
 
