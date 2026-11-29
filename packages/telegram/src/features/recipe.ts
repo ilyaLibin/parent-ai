@@ -1,6 +1,7 @@
-import { Composer, InputFile } from 'grammy';
+import { Composer, InlineKeyboard, InputFile } from 'grammy';
 import * as api from '../api-client.js';
 import { extractReelUrl, formatRecipeCard, errorMessage } from '../recipe-format.js';
+import { feedUrl } from '../feed-url.js';
 
 export const recipeFeature = new Composer();
 
@@ -26,8 +27,10 @@ recipeFeature.on(['message:text', 'message:caption'], async (ctx, next) => {
   const card = formatRecipeCard(recipe, duplicate);
   const cover = recipe.thumbnails[0] ? await api.getRecipeImage(recipe.id, recipe.thumbnails[0]) : null;
   try {
-    if (cover) await ctx.replyWithPhoto(new InputFile(cover, 'cover.jpg'), { caption: card.caption });
-    else await ctx.reply(card.caption);
+    const url = feedUrl();
+    const reply_markup = url ? new InlineKeyboard().webApp('🍽 לפיד', url) : undefined;
+    if (cover) await ctx.replyWithPhoto(new InputFile(cover, 'cover.jpg'), { caption: card.caption, reply_markup });
+    else await ctx.reply(card.caption, { reply_markup });
     await ctx.reply(card.steps ?? 'השלבים ארוכים מדי להודעה — שאל אותי על המתכון');
   } finally {
     await ctx.api.deleteMessage(ctx.chat.id, pending.message_id).catch(() => undefined);

@@ -4,6 +4,8 @@ import { statusFeature } from './features/status.js';
 import { chatFeature } from './features/chat.js';
 import { checklistFeature } from './features/checklist.js';
 import { recipeFeature } from './features/recipe.js';
+import { feedFeature } from './features/feed.js';
+import { feedUrl } from './feed-url.js';
 
 const token = process.env.TELEGRAM_BOT_TOKEN;
 if (!token) {
@@ -19,6 +21,7 @@ bot.use(checklistFeature);
 
 // Reel links → recipe import (must run before the free-text chat feature)
 bot.use(recipeFeature);
+bot.use(feedFeature);
 
 // Chat feature handles free-text messages (must be last)
 bot.use(chatFeature);
@@ -30,7 +33,16 @@ bot.api.setMyCommands([
   { command: 'summary', description: 'Summarize all groups' },
   { command: 'status', description: 'System status' },
   { command: 'groups', description: 'List tracked groups' },
+  { command: 'recipes', description: 'Recipe feed' },
 ]);
+
+// The recipe feed one tap away, next to the message box.
+const recipeFeedUrl = feedUrl();
+if (recipeFeedUrl) {
+  bot.api
+    .setChatMenuButton({ menu_button: { type: 'web_app', text: '🍽 מתכונים', web_app: { url: recipeFeedUrl } } })
+    .catch((err) => console.error('[bot] setChatMenuButton failed:', err));
+}
 
 // Error handler
 bot.catch((err) => {
