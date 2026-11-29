@@ -17,13 +17,17 @@ services:
       dockerfile: packages/api/Dockerfile
     ports:
       - "3033:3033"
-    volumes:
-      - ./data:/app/data
     env_file: .env
     environment:
       TTS_URL: http://tts:5050
+      FETCHER_URL: http://fetcher:5060
+      FETCH_TMP_DIR: /fetch_tmp
+    volumes:
+      - ./data:/app/data
+      - fetch_tmp:/fetch_tmp
     depends_on:
       - tts
+      - fetcher
     restart: unless-stopped
 
   telegram:
@@ -75,3 +79,20 @@ services:
       - tts
     restart: unless-stopped
 
+  # Downloads reels with yt-dlp for the recipe import. Isolated on purpose: it alone
+  # holds the burner Instagram/Facebook cookies (./fetcher_state) and parses untrusted
+  # media. No env_file (never sees the other secrets), no published port.
+  fetcher:
+    image: parent-ai-fetcher:latest
+    build:
+      context: .
+      dockerfile: packages/fetcher/Dockerfile
+    volumes:
+      - ./fetcher_state:/state
+      - fetch_tmp:/fetch_tmp
+    environment:
+      - FETCHER_TOKEN=${FETCHER_TOKEN}
+    restart: unless-stopped
+
+volumes:
+  fetch_tmp: {}

@@ -1,0 +1,76 @@
+import time
+
+from fetch_core import site_for_url, validate_cookies, session_status, classify_error
+
+FUTURE = int(time.time()) + 30 * 86400
+
+
+def netscape(*lines):
+    return '# Netscape HTTP Cookie File\n' + '\n'.join('\t'.join(map(str, l)) for l in lines) + '\n'
+
+
+IG = netscape(
+    ('.instagram.com', 'TRUE', '/', 'TRUE', FUTURE, 'sessionid', 'abc%3A123'),
+    ('.instagram.com', 'TRUE', '/', 'TRUE', FUTURE, 'ds_user_id', '4242'),
+)
+FB = netscape(
+    ('.facebook.com', 'TRUE', '/', 'TRUE', FUTURE, 'c_user', '1000'),
+    ('.facebook.com', 'TRUE', '/', 'TRUE', FUTURE, 'xs', 'zz'),
+)
+
+
+def test_site_for_url_accepts_allowlisted_hosts():
+    assert site_for_url('https://www.instagram.com/reel/ABC/?igsh=x') == 'instagram'
+    assert site_for_url('https://fb.watch/xyz/') == 'facebook'
+    assert site_for_url('https://m.facebook.com/share/r/1/') == 'facebook'
+
+
+def test_site_for_url_rejects_lookalikes_and_internal_hosts():
+    assert site_for_url('https://evil.com/instagram.com/reel/1') is None
+    assert site_for_url('https://instagram.com.evil.com/reel/1') is None
+    assert site_for_url('http://localhost:3033') is None
+    assert site_for_url('not a url') is None
+
+
+def test_validate_cookies_accepts_instagram_file():
+    assert validate_cookies('instagram', IG) == (True, None)
+
+
+def test_validate_cookies_rejects_other_site_domain():
+    ok, err = validate_cookies('instagram', IG + FB.split('\n', 1)[1])
+    assert not ok and 'facebook' in err
+
+
+def test_validate_cookies_requires_key_cookie():
+    ok, err = validate_cookies('instagram', netscape(('.instagram.com', 'TRUE', '/', 'TRUE', FUTURE, 'ds_user_id', '1')))
+    assert not ok and 'sessionid' in err
+
+
+def test_validate_cookies_rejects_garbage():
+    ok, err = validate_cookies('instagram', 'hello world')
+    assert not ok and err
+
+
+def test_validate_cookies_facebook_needs_c_user_and_xs():
+    assert validate_cookies('facebook', FB) == (True, None)
+    ok, err = validate_cookies('facebook', netscape(('.facebook.com', 'TRUE', '/', 'TRUE', FUTURE, 'xs', 'zz')))
+    assert not ok and 'c_user' in err
+
+
+def test_session_status_reads_account_and_expiry():
+    s = session_status('instagram', IG, None)
+    assert s == {'connected': True, 'accountId': '4242', 'expiresAt': FUTURE, 'lastResult': None}
+
+
+def test_session_status_without_file():
+    last = {'at': 1, 'ok': False, 'error': 'login_required'}
+    assert session_status('facebook', None, last) == {'connected': False, 'accountId': None, 'expiresAt': None, 'lastResult': last}
+
+
+def test_classify_error():
+    assert classify_error('ERROR: [Instagram] x: login required to access this') == 'login_required'
+    assert classify_error('Rate-limit reached or login required') in ('rate_limited', 'login_required')
+    assert classify_error('ERROR: rate-limit reached') == 'rate_limited'
+    assert classify_error('Requested content is not available') == 'unavailable'
+    assert classify_error('ERROR: Unsupported URL: https://x') == 'unsupported_url'
+    assert classify_error('something odd') == 'unavailable'

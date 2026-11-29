@@ -20,6 +20,7 @@
     "dev:cron": "npm run dev -w packages/cron",
     "dev:dashboard": "npm run dev -w packages/dashboard",
     "dev:tts": "cd packages/tts && source venv/bin/activate && python app.py",
+    "dev:fetcher": "cd packages/fetcher && source venv/bin/activate && FETCHER_STATE_DIR=../../fetcher_state FETCH_TMP_DIR=../../data/fetch_tmp python app.py",
     "build": "npm run build --workspaces",
     "cli": "tsx src/cli.ts"
   },
