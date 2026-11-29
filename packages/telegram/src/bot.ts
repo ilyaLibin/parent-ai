@@ -3,6 +3,7 @@ import { summaryFeature } from './features/summary.js';
 import { statusFeature } from './features/status.js';
 import { chatFeature } from './features/chat.js';
 import { checklistFeature } from './features/checklist.js';
+import { recipeFeature } from './features/recipe.js';
 
 const token = process.env.TELEGRAM_BOT_TOKEN;
 if (!token) {
@@ -15,6 +16,9 @@ export const bot = new Bot(token);
 bot.use(summaryFeature);
 bot.use(statusFeature);
 bot.use(checklistFeature);
+
+// Reel links → recipe import (must run before the free-text chat feature)
+bot.use(recipeFeature);
 
 // Chat feature handles free-text messages (must be last)
 bot.use(chatFeature);

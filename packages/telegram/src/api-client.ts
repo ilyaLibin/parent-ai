@@ -93,3 +93,49 @@ export async function executeTaskByName(name: string): Promise<AgentResult> {
   const job = jobs[0];
   return request(`/task/${job.id}/execute`, { method: 'POST' });
 }
+
+// --- Recipes ---
+
+export interface ImportedRecipe {
+  id: number;
+  title: string;
+  tags: string[];
+  totalMinutes: number | null;
+  ingredients: { text: string }[];
+  steps: string[];
+  thumbnails: string[];
+}
+
+export type ImportRecipeResult =
+  | { ok: true; recipe: ImportedRecipe; duplicate: boolean }
+  | { ok: false; error: string; site?: string };
+
+const IMPORT_TIMEOUT_MS = 300_000;
+
+// An import downloads and analyzes a video — far slower than other calls, and its
+// failures are expected outcomes (blocked, not a recipe) rather than exceptions.
+export async function importRecipe(url: string, force: boolean): Promise<ImportRecipeResult> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/recipes/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, force }),
+      signal: AbortSignal.timeout(IMPORT_TIMEOUT_MS),
+    });
+  } catch {
+    return { ok: false, error: 'api_down' };
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return { ok: false, error: data.error ?? 'unknown', site: data.site };
+  return { ok: true, recipe: data.recipe, duplicate: data.duplicate };
+}
+
+export async function getRecipeImage(id: number, file: string): Promise<Uint8Array | null> {
+  try {
+    const res = await fetch(`${API_BASE}/recipes/${id}/thumbnails/${encodeURIComponent(file)}`);
+    return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+  } catch {
+    return null;
+  }
+}
