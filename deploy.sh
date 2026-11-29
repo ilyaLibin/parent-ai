@@ -17,7 +17,7 @@ REMOTE_DIR="${MAC_MINI_DIR:-~/parent-ai}"
 
 if [ -z "$SERVICE" ]; then
   echo "Usage: ./deploy.sh <service|all>"
-  echo "Services: listener, api, telegram, cron, dashboard, tts, fetcher, all, browser-runner (host service, not in all)"
+  echo "Services: listener, api, telegram, cron, dashboard, tts, fetcher, mcp, all, browser-runner (host service, not in all)"
   exit 1
 fi
 
@@ -41,7 +41,7 @@ if [ "$SERVICE" = "browser-runner" ]; then
 fi
 
 if [ "$SERVICE" = "all" ]; then
-  SERVICES="listener api telegram cron dashboard tts fetcher"
+  SERVICES="listener api telegram cron dashboard tts fetcher mcp"
 else
   SERVICES="$SERVICE"
 fi
