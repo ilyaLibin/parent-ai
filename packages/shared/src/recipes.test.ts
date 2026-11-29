@@ -89,3 +89,11 @@ test('words with geresh (ג׳ינג׳ר) are found', () => {
   assert.ok(searchRecipes({ query: "ג'ינג'ר" }).some((x) => x.id === r.id));
   assert.ok(searchRecipes({ query: 'צ׳ילי ג׳ינג׳ר'.replace('צ׳ילי ', '') }).some((x) => x.id === r.id));
 });
+
+test('hasVideo round-trips and defaults to false', () => {
+  const withVideo = insertRecipe(recipe({ hasVideo: true }));
+  assert.equal(getRecipe(withVideo.id)!.hasVideo, true);
+  const { hasVideo: _omit, ...rest } = recipe();
+  const without = insertRecipe(rest as RecipeInput);
+  assert.equal(getRecipe(without.id)!.hasVideo, false);
+});

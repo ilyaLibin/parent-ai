@@ -16,6 +16,7 @@ import {
   CHECK_SCHEMA, RECIPE_SCHEMA, checkPrompt, extractionPrompt, isCompleteEnough, normalizeExtraction,
   type CompletenessCheck,
 } from './recipe.extract.js';
+import { planMediaOutcome } from './recipe.media.js';
 
 const DATA_DIR = dirname(process.env.DB_PATH || './data/messages.db');
 const FETCH_TMP_DIR = process.env.FETCH_TMP_DIR || join(DATA_DIR, 'fetch_tmp');
@@ -45,11 +46,20 @@ function importTaskId(): number {
   return existing ? existing.id : createCronJob({ name: RECIPE_IMPORT_TASK, schedule: '', enabled: false }).id;
 }
 
-// Only file names we produce ourselves are ever copied (cover.jpg, frameN.jpg).
-function copyImages(meta: FetcherMetadata, frames: string[], id: number): string[] {
+// Only file names we produce ourselves are ever copied (cover.jpg, frameN.jpg,
+// video.mp4). Returns the image names and whether the video was kept.
+function copyMedia(meta: FetcherMetadata, frames: string[], video: string | null, id: number): { thumbnails: string[]; hasVideo: boolean } {
   const dir = recipeDir(id);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
+  let hasVideo = false;
+  if (video) {
+    const src = join(FETCH_TMP_DIR, meta.jobId, 'video.mp4');
+    if (existsSync(src)) {
+      copyFileSync(src, join(dir, 'video.mp4'));
+      hasVideo = true;
+    }
+  }
   const names: string[] = [];
   const sources = [...(meta.cover ? [meta.cover] : []), ...frames];
   for (const rel of sources) {
@@ -60,7 +70,7 @@ function copyImages(meta: FetcherMetadata, frames: string[], id: number): string
     copyFileSync(src, join(dir, file));
     names.push(file);
   }
-  return names;
+  return { thumbnails: names, hasVideo };
 }
 
 async function waitActive(name: string): Promise<{ uri: string; mimeType: string }> {
@@ -124,12 +134,23 @@ export async function importRecipe(url: string, opts: { force?: boolean } = {}):
     const captionEnough = isCompleteEnough(check, caption);
     steps.push({ type: 'text', content: `check: isRecipe=${check.isRecipe} complete=${check.complete} → ${captionEnough ? 'caption only' : 'watch video'}` });
 
+    // The video is always downloaded now (kept for the feed); Gemini only watches it
+    // when the caption alone isn't enough.
     let frames: string[] = [];
-    const parts: Part[] = [];
-    if (!captionEnough) {
+    let video: string | null = null;
+    try {
       const media = await fetcherMedia(meta.webpageUrl || url, meta.jobId);
       frames = media.frames;
-      const uploaded = await ai.files.upload({ file: join(FETCH_TMP_DIR, media.video), config: { mimeType: 'video/mp4' } });
+      video = media.video;
+    } catch (err) {
+      if (planMediaOutcome(captionEnough, err) === 'fail') throw err;
+      const code = err instanceof RecipeImportError ? err.code : 'unavailable';
+      steps.push({ type: 'text', content: `video unavailable (${code}) — saved without video` });
+    }
+
+    const parts: Part[] = [];
+    if (!captionEnough && video) {
+      const uploaded = await ai.files.upload({ file: join(FETCH_TMP_DIR, video), config: { mimeType: 'video/mp4' } });
       geminiFile = uploaded.name ?? null;
       if (!geminiFile) throw new RecipeImportError('unavailable');
       const active = await waitActive(geminiFile);
@@ -166,8 +187,8 @@ export async function importRecipe(url: string, opts: { force?: boolean } = {}):
       durationSec: meta.durationSec,
     };
     const saved = existing ? updateRecipe(existing.id, input) : insertRecipe(input);
-    const thumbnails = copyImages(meta, frames, saved.id);
-    const recipe = updateRecipe(saved.id, { ...input, thumbnails });
+    const { thumbnails, hasVideo } = copyMedia(meta, frames, video, saved.id);
+    const recipe = updateRecipe(saved.id, { ...input, thumbnails, hasVideo });
     steps.push({ type: 'text', content: `${existing ? 'updated' : 'saved'} #${recipe.id} "${recipe.title}" (${recipe.ingredients.length} ingredients, tags: ${recipe.tags.join(', ')})` });
     completeTaskRun(runId, {
       completed_at: Date.now(), success: true, steps_json: JSON.stringify(steps),

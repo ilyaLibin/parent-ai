@@ -27,11 +27,14 @@ export interface RecipeInput {
   thumbnails: string[];
   usedVideo: boolean;
   durationSec: number | null;
+  /** The reel video is stored as video.mp4 in the recipe dir. Defaults to false. */
+  hasVideo?: boolean;
 }
 
 export interface Recipe extends RecipeInput {
   id: number;
   createdAt: string;
+  hasVideo: boolean;
 }
 
 export interface RecipeSummary {
@@ -59,6 +62,7 @@ interface RecipeRow {
   thumbnails_json: string;
   used_video: number;
   duration_sec: number | null;
+  has_video: number;
   created_at: string;
 }
 
@@ -85,6 +89,7 @@ function fromRow(row: RecipeRow): Recipe {
     thumbnails: JSON.parse(row.thumbnails_json),
     usedVideo: row.used_video === 1,
     durationSec: row.duration_sec,
+    hasVideo: row.has_video === 1,
     createdAt: row.created_at,
   };
 }
@@ -106,6 +111,7 @@ function rowParams(r: RecipeInput) {
     thumbnails_json: JSON.stringify(r.thumbnails),
     used_video: r.usedVideo ? 1 : 0,
     duration_sec: r.durationSec,
+    has_video: r.hasVideo ? 1 : 0,
   };
 }
 
@@ -121,9 +127,9 @@ function writeTagsAndSearch(id: number, r: RecipeInput): void {
 export const insertRecipe = (r: RecipeInput): Recipe => db.transaction(() => {
   const result = db.prepare(`
     INSERT INTO recipes (source, source_url, source_id, author, caption, title, summary, servings, total_minutes, cuisine,
-      ingredients_json, steps_json, thumbnails_json, used_video, duration_sec)
+      ingredients_json, steps_json, thumbnails_json, used_video, duration_sec, has_video)
     VALUES (@source, @source_url, @source_id, @author, @caption, @title, @summary, @servings, @total_minutes, @cuisine,
-      @ingredients_json, @steps_json, @thumbnails_json, @used_video, @duration_sec)
+      @ingredients_json, @steps_json, @thumbnails_json, @used_video, @duration_sec, @has_video)
   `).run(rowParams(r));
   const id = Number(result.lastInsertRowid);
   writeTagsAndSearch(id, r);
@@ -136,7 +142,8 @@ export const updateRecipe = (id: number, r: RecipeInput): Recipe => db.transacti
     UPDATE recipes SET source = @source, source_url = @source_url, source_id = @source_id, author = @author,
       caption = @caption, title = @title, summary = @summary, servings = @servings, total_minutes = @total_minutes,
       cuisine = @cuisine, ingredients_json = @ingredients_json, steps_json = @steps_json,
-      thumbnails_json = @thumbnails_json, used_video = @used_video, duration_sec = @duration_sec
+      thumbnails_json = @thumbnails_json, used_video = @used_video, duration_sec = @duration_sec,
+      has_video = @has_video
     WHERE id = @id
   `).run({ ...rowParams(r), id });
   writeTagsAndSearch(id, r);

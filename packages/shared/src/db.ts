@@ -242,6 +242,10 @@ db.exec(`
   );
 `);
 
+// Migrate: recipes.has_video — reel videos are kept for the feed (older rows have none).
+const recipeColumns = db.pragma('table_info(recipes)') as { name: string }[];
+if (!recipeColumns.some((c) => c.name === 'has_video')) db.exec('ALTER TABLE recipes ADD COLUMN has_video INTEGER NOT NULL DEFAULT 0');
+
 // Migrate: add prompt column to task_runs if missing — the actual prompt/message a
 // run was fired with, so the runs list/detail can show what it was about (cron_jobs.prompt
 // is fixed per task, but ad-hoc runs like telegram-chat get a different prompt every time).
