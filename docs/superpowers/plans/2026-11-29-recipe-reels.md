@@ -76,7 +76,7 @@ framework, so this is the minimal one).
   app.py"`)
 
 **Interfaces:**
-- Produces (HTTP, port 5060):
+- Produces (HTTP, port 5070):
   - `POST /metadata {url}` returns `{jobId, source, sourceId, webpageUrl, uploader,
     description, durationSec, cover: "<jobId>/cover.jpg"|null}`.
   - `POST /media {url, jobId}` returns `{video: "<jobId>/video.mp4", frames:
@@ -140,15 +140,15 @@ framework, so this is the minimal one).
   - Run each job with a 180 s timeout (a `concurrent.futures` future with `result(timeout=180)`).
   - Site files are written via `os.open(..., 0o600)`.
 - [ ] **Step 6: Add the Dockerfile** (python:3.12-slim, apt `ffmpeg`, pip install, copy
-  the two py files; `CMD gunicorn --bind 0.0.0.0:5060 --workers 1 --threads 4 --timeout
+  the two py files; `CMD gunicorn --bind 0.0.0.0:5070 --workers 1 --threads 4 --timeout
   240 app:app`). Add the compose service (`build`, `volumes: ./fetcher_state:/state,
   fetch_tmp:/fetch_tmp`, `environment: FETCHER_TOKEN=${FETCHER_TOKEN}`, no ports,
   `restart: unless-stopped`) and the top-level `volumes: {fetch_tmp: {}}`. In the api
-  service, add `fetch_tmp:/fetch_tmp`, `FETCHER_URL: http://fetcher:5060`,
+  service, add `fetch_tmp:/fetch_tmp`, `FETCHER_URL: http://fetcher:5070`,
   `FETCH_TMP_DIR: /fetch_tmp` and `depends_on: fetcher`. Set `FETCHER_TOKEN` via
   env_file (already loaded).
 - [ ] **Step 7: Verify locally.** Run `FETCHER_TOKEN=test npm run dev:fetcher`, then:
-  - `curl -s localhost:5060/metadata -d '{"url":"https://example.com"}' -H
+  - `curl -s localhost:5070/metadata -d '{"url":"https://example.com"}' -H
     'Content-Type: application/json'` returns 401.
   - The same with `-H 'Authorization: Bearer test'` returns 400
     `unsupported_url`.
@@ -266,7 +266,7 @@ framework, so this is the minimal one).
 - [ ] **Step 4: Run** the tests. Expected: PASS.
 - [ ] **Step 5: Implement `fetcher.client.ts`** (`fetcherMetadata`, `fetcherMedia`,
   `fetcherDeleteJob`, `fetcherSessions`, `fetcherPutSession`,
-  `fetcherDeleteSession`), using `FETCHER_URL` (default `http://localhost:5060`) and
+  `fetcherDeleteSession`), using `FETCHER_URL` (default `http://localhost:5070`) and
   the bearer `FETCHER_TOKEN`. A network error throws `RecipeImportError('fetcher_down')`.
 - [ ] **Step 6: Implement `recipe.service.ts` `importRecipe`.**
   1. Strip the query string and look up the recipe with `findRecipe({sourceUrl})`.

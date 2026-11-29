@@ -233,4 +233,4 @@ def delete_session(site):
 
 
 if __name__ == '__main__':
-    app.run(host='127.0.0.1', port=int(os.environ.get('FETCHER_PORT', '5060')))
+    app.run(host='127.0.0.1', port=int(os.environ.get('FETCHER_PORT', '5070')))

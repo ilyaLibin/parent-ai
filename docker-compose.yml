@@ -20,7 +20,7 @@ services:
     env_file: .env
     environment:
       TTS_URL: http://tts:5050
-      FETCHER_URL: http://fetcher:5060
+      FETCHER_URL: http://fetcher:5070
       FETCH_TMP_DIR: /fetch_tmp
     volumes:
       - ./data:/app/data

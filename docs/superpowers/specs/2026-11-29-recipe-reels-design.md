@@ -289,7 +289,7 @@ older than 1 hour on each request.
 - The fetcher gets no `env_file: .env`. Its only environment variables are
   `FETCHER_TOKEN` and the cookies path. It never sees the Telegram, Gemini, Google or
   Harel secrets.
-- The api needs `FETCHER_URL` (default `http://fetcher:5060`) and `FETCHER_TOKEN`.
+- The api needs `FETCHER_URL` (default `http://fetcher:5070`) and `FETCHER_TOKEN`.
   The fetcher has no `ports:` mapping, so it's reachable only on the compose network.
 - **No tools on caption/video calls.** The Gemini completeness and extraction calls
   run with no `tools`/`functionDeclarations`. Captions and videos are untrusted input,

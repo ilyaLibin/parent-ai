@@ -15,5 +15,5 @@ COPY packages/fetcher/app.py packages/fetcher/fetch_core.py ./
 RUN useradd --uid 10001 --create-home fetcher && mkdir -p /state /fetch_tmp && chown fetcher /state /fetch_tmp
 USER fetcher
 
-EXPOSE 5060
-CMD ["gunicorn", "--bind", "0.0.0.0:5060", "--workers", "1", "--threads", "4", "--timeout", "240", "app:app"]
+EXPOSE 5070
+CMD ["gunicorn", "--bind", "0.0.0.0:5070", "--workers", "1", "--threads", "4", "--timeout", "240", "app:app"]
