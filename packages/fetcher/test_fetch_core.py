@@ -74,3 +74,14 @@ def test_classify_error():
     assert classify_error('Requested content is not available') == 'unavailable'
     assert classify_error('ERROR: Unsupported URL: https://x') == 'unsupported_url'
     assert classify_error('something odd') == 'unavailable'
+
+
+def test_extract_frames_without_known_duration(tmp_path):
+    """Anonymous Instagram metadata has no duration; frames must still be extracted."""
+    import subprocess
+    from fetch_core import extract_frames
+    video = tmp_path / 'video.mp4'
+    subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=4:size=160x120:rate=10',
+                    '-pix_fmt', 'yuv420p', str(video)], check=True)
+    assert extract_frames(str(tmp_path), str(video), None) == ['frame1.jpg', 'frame2.jpg', 'frame3.jpg']
+    assert (tmp_path / 'frame3.jpg').stat().st_size > 0

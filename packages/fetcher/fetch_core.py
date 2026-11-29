@@ -215,16 +215,35 @@ def fetch_media(url, site, cookie_file, job_dir):
     video = os.path.join(job_dir, 'video.mp4')
     if files[0] != 'video.mp4':
         os.replace(os.path.join(job_dir, files[0]), video)
-    duration = info.get('duration') or 0
-    frames = []
-    if duration:
-        for i, frac in enumerate((0.25, 0.5, 0.75), start=1):
-            out = os.path.join(job_dir, f'frame{i}.jpg')
-            r = subprocess.run(
-                ['ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-ss', f'{duration * frac:.2f}',
-                 '-i', video, '-frames:v', '1', '-q:v', '3', out],
-                capture_output=True, timeout=60,
-            )
-            if r.returncode == 0 and os.path.exists(out):
-                frames.append(f'frame{i}.jpg')
+    frames = extract_frames(job_dir, video, info.get('duration'))
     return {'video': 'video.mp4', 'frames': frames}
+
+
+def probe_duration(video):
+    r = subprocess.run(
+        ['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', video],
+        capture_output=True, text=True, timeout=30,
+    )
+    try:
+        return float(r.stdout.strip())
+    except ValueError:
+        return None
+
+
+def extract_frames(job_dir, video, duration):
+    """Grab frames at 25/50/75%. yt-dlp often has no duration for anonymous Instagram
+    requests, so fall back to probing the downloaded file."""
+    duration = duration or probe_duration(video)
+    frames = []
+    if not duration:
+        return frames
+    for i, frac in enumerate((0.25, 0.5, 0.75), start=1):
+        out = os.path.join(job_dir, f'frame{i}.jpg')
+        r = subprocess.run(
+            ['ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-ss', f'{duration * frac:.2f}',
+             '-i', video, '-frames:v', '1', '-q:v', '3', out],
+            capture_output=True, timeout=60,
+        )
+        if r.returncode == 0 and os.path.exists(out):
+            frames.append(f'frame{i}.jpg')
+    return frames
