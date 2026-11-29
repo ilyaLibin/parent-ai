@@ -80,3 +80,12 @@ test('buildFtsQuery strips FTS syntax', () => {
   assert.equal(buildFtsQuery('  '), null);
   assert.doesNotThrow(() => searchRecipes({ query: 'עוף "בתנור" -*: AND OR (' }));
 });
+
+test('words with geresh (ג׳ינג׳ר) are found', () => {
+  const r = insertRecipe(recipe({
+    title: 'מוקפץ', tags: [],
+    ingredients: [{ text: "ג'ינג'ר טרי", name: "ג'ינג'ר", quantity: 1, quantityMax: null, unit: 'כף', note: null, group: null }],
+  }));
+  assert.ok(searchRecipes({ query: "ג'ינג'ר" }).some((x) => x.id === r.id));
+  assert.ok(searchRecipes({ query: 'צ׳ילי ג׳ינג׳ר'.replace('צ׳ילי ', '') }).some((x) => x.id === r.id));
+});

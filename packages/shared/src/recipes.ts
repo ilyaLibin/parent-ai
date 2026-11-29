@@ -160,10 +160,9 @@ export function findRecipe(by: { sourceUrl?: string; source?: string; sourceId?:
 
 /** Turn free user text into a safe FTS5 query: each word quoted, with prefix match. */
 export function buildFtsQuery(query: string): string | null {
-  const words = query
-    .split(/\s+/)
-    .map((w) => w.replace(/[^\p{L}\p{N}]/gu, ''))
-    .filter(Boolean);
+  // Split on anything that isn't a letter or digit — the same boundaries the unicode61
+  // tokenizer indexed with, so ג'ינג'ר matches as ג / ינג / ר.
+  const words = query.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   return words.length ? words.map((w) => `"${w}"*`).join(' ') : null;
 }
 

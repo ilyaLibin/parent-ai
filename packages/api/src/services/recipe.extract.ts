@@ -180,6 +180,14 @@ export function normalizeExtraction(raw: unknown): ExtractedRecipe {
 }
 
 const QUANTITY_MARK = /[0-9½¼¾⅓⅔]|חצי|רבע|שליש|לפי הטעם|קורט|to taste/i;
+// Numbers that are not ingredient amounts: a leading step number ("2."), and times /
+// temperatures ("5 דקות", "180 מעלות").
+const STEP_NUMBER = /^\s*\d+\s*[.)\-:]\s*/;
+const TIME_OR_TEMP = /\d+\s*(-|–)?\s*\d*\s*(דקות|דקה|דק׳|דק'|שעות|שעה|מעלות|°|minutes?|mins?|hours?|degrees)/gi;
+
+function hasQuantity(line: string): boolean {
+  return QUANTITY_MARK.test(line.replace(STEP_NUMBER, '').replace(TIME_OR_TEMP, ''));
+}
 const MAX_INGREDIENT_LINE = 60;
 
 /**
@@ -194,6 +202,6 @@ export function isCompleteEnough(check: Pick<CompletenessCheck, 'isRecipe' | 'co
     .map((l) => l.trim())
     .filter((l) => l && !/^#/.test(l) && l.length <= MAX_INGREDIENT_LINE);
   if (lines.length < 2) return false;
-  const withQuantity = lines.filter((l) => QUANTITY_MARK.test(l)).length;
+  const withQuantity = lines.filter(hasQuantity).length;
   return withQuantity * 2 >= lines.length;
 }

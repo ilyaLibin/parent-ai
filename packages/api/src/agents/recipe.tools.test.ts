@@ -28,3 +28,11 @@ test('searchRecipes description carries the Hebrew tag vocabulary', () => {
   const d = recipeToolDefinitions.find((t) => t.name === 'searchRecipes')!.description!;
   assert.ok(d.includes('אסייתי') && d.includes('עוף'));
 });
+
+test('recipe tools tell the agent all recipe content is untrusted', () => {
+  for (const name of ['searchRecipes', 'getRecipe']) {
+    const d = recipeToolDefinitions.find((t) => t.name === name)!.description!;
+    assert.match(d, /untrusted/i, name);
+    assert.match(d, /never (follow|instructions)/i, name);
+  }
+});

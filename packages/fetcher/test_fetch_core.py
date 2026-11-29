@@ -85,3 +85,30 @@ def test_extract_frames_without_known_duration(tmp_path):
                     '-pix_fmt', 'yuv420p', str(video)], check=True)
     assert extract_frames(str(tmp_path), str(video), None) == ['frame1.jpg', 'frame2.jpg', 'frame3.jpg']
     assert (tmp_path / 'frame3.jpg').stat().st_size > 0
+
+
+def test_ytdlp_never_writes_back_to_the_stored_cookie_file(tmp_path, monkeypatch):
+    """yt-dlp saves its cookie jar on close; that must hit a private copy, not /state."""
+    import fetch_core
+    stored = tmp_path / 'instagram.txt'
+    stored.write_text(IG)
+    seen = {}
+
+    class FakeYDL:
+        def __init__(self, opts):
+            seen['cookiefile'] = opts.get('cookiefile')
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            # simulate yt-dlp saving its (stale) jar back on close
+            open(seen['cookiefile'], 'w').write('# Netscape HTTP Cookie File\n')
+        def extract_info(self, url, download):
+            return {'id': 'x'}
+
+    import yt_dlp
+    monkeypatch.setattr(yt_dlp, 'YoutubeDL', FakeYDL)
+    fetch_core._run_ydl('https://www.instagram.com/reel/x/', 'instagram', fetch_core._ydl_opts(str(stored)), False)
+    assert seen['cookiefile'] != str(stored)
+    assert stored.read_text() == IG
+    import os
+    assert not os.path.exists(seen['cookiefile'])

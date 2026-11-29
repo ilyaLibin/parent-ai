@@ -141,11 +141,24 @@ def _ydl_opts(cookie_file, job_dir=None):
 
 def _run_ydl(url, site, opts, download):
     import yt_dlp
+    # yt-dlp saves its cookie jar back to `cookiefile` on close. Point it at a private
+    # copy (in the fetcher's own /tmp, not the fetch_tmp volume the api can read) so a
+    # job can't overwrite cookies the user just uploaded, and parallel jobs don't race.
+    private_dir = None
+    if opts.get('cookiefile'):
+        private_dir = tempfile.mkdtemp(prefix='ck-')
+        copy = os.path.join(private_dir, 'cookies.txt')
+        shutil.copyfile(opts['cookiefile'], copy)
+        os.chmod(copy, 0o600)
+        opts = {**opts, 'cookiefile': copy}
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=download)
     except yt_dlp.utils.DownloadError as e:
         raise FetchError(classify_error(str(e)), site, str(e)) from e
+    finally:
+        if private_dir:
+            shutil.rmtree(private_dir, ignore_errors=True)
     if info is None:
         raise FetchError('unavailable', site)
     # A post with several videos comes back as a playlist; take the first entry.

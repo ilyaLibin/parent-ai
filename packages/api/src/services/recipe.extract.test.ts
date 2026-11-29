@@ -55,3 +55,9 @@ test('not a recipe or empty caption is not complete', () => {
   assert.equal(isCompleteEnough({ isRecipe: 'yes', complete: true }, ''), false);
   assert.equal(isCompleteEnough({ isRecipe: 'yes', complete: true }, null), false);
 });
+
+test('numbered steps and cooking times do not count as quantities', () => {
+  const caption = "עוף\nסויה\nג'ינג'ר\n1. לחתוך\n2. לטגן 5 דקות\n3. להגיש";
+  assert.equal(isCompleteEnough({ isRecipe: 'yes', complete: true }, caption), false);
+  assert.equal(isCompleteEnough({ isRecipe: 'yes', complete: true }, 'עוף\nבצל\nלאפות ב-180 מעלות\nלבשל 20 דקות'), false);
+});

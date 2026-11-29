@@ -60,10 +60,35 @@ async function job<T>(path: string, body: unknown): Promise<T> {
   return data;
 }
 
-export const fetcherMetadata = (url: string) => job<FetcherMetadata>('/metadata', { url });
-export const fetcherMedia = (url: string, jobId: string) => job<FetcherMedia>('/media', { url, jobId });
+// The fetcher parses untrusted media, so treat what it returns as untrusted too: the
+// paths are joined onto FETCH_TMP_DIR, and must stay inside the job's own folder.
+const JOB_ID = /^[0-9a-f]{32}$/;
+const JOB_FILE = /^[a-z0-9-]+\.(jpg|mp4)$/;
+
+function inJob(jobId: string, rel: string, file?: string): boolean {
+  const [dir, name, ...rest] = rel.split('/');
+  return dir === jobId && rest.length === 0 && !!name && JOB_FILE.test(name) && (!file || name === file);
+}
+
+export function checkMetadata(m: FetcherMetadata): FetcherMetadata {
+  if (typeof m.jobId !== 'string' || !JOB_ID.test(m.jobId)) throw new RecipeImportError('unavailable');
+  if (m.cover !== null && m.cover !== undefined && !inJob(m.jobId, m.cover, 'cover.jpg')) throw new RecipeImportError('unavailable');
+  return { ...m, cover: m.cover ?? null };
+}
+
+export function checkMedia(jobId: string, m: FetcherMedia): FetcherMedia {
+  if (typeof m.video !== 'string' || !inJob(jobId, m.video, 'video.mp4')) throw new RecipeImportError('unavailable');
+  if (!Array.isArray(m.frames) || !m.frames.every((f) => typeof f === 'string' && inJob(jobId, f) && f.endsWith('.jpg'))) {
+    throw new RecipeImportError('unavailable');
+  }
+  return m;
+}
+
+export const fetcherMetadata = async (url: string) => checkMetadata(await job<FetcherMetadata>('/metadata', { url }));
+export const fetcherMedia = async (url: string, jobId: string) => checkMedia(jobId, await job<FetcherMedia>('/media', { url, jobId }));
 
 export async function fetcherDeleteJob(jobId: string): Promise<void> {
+  if (!JOB_ID.test(jobId)) return;
   await call('DELETE', `/jobs/${jobId}`, undefined, 10_000).catch(() => undefined);
 }
 
