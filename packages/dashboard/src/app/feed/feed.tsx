@@ -28,7 +28,7 @@ interface TelegramWebApp {
   disableVerticalSwipes?: () => void;
   setHeaderColor?: (color: string) => void;
   setBackgroundColor?: (color: string) => void;
-  HapticFeedback?: { notificationOccurred: (t: 'success' | 'error') => void; impactOccurred: (s: 'light') => void };
+  HapticFeedback?: { notificationOccurred: (t: 'success' | 'error') => void };
 }
 
 declare global {
@@ -37,10 +37,8 @@ declare global {
   }
 }
 
-const MAX_CHIPS = 8;
 const HOLD_MS = 250;
 const SLIDE_MS = 3000;
-const QUICK_TAG = 'מהיר';
 const NEAR_CARDS = 2;
 
 function tg(): TelegramWebApp | undefined {
@@ -48,6 +46,41 @@ function tg(): TelegramWebApp | undefined {
 }
 
 const imageUrl = (id: number, file: string) => `/api/recipes/${id}/thumbnails/${encodeURIComponent(file)}`;
+const videoUrl = (id: number) => `/api/recipes/${id}/video`;
+
+// --- Icons (inline SVG, no emoji) -------------------------------------------
+
+type IconProps = { className?: string };
+const svg = (className = 'w-5 h-5') => ({
+  className, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2,
+  strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true,
+});
+const SpeakerOff = ({ className }: IconProps) => (
+  <svg {...svg(className)}><path d="M11 5 6 9H2v6h4l5 4V5z" /><path d="m23 9-6 6M17 9l6 6" /></svg>
+);
+const SpeakerOn = ({ className }: IconProps) => (
+  <svg {...svg(className)}><path d="M11 5 6 9H2v6h4l5 4V5z" /><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" /></svg>
+);
+const CartIcon = ({ className }: IconProps) => (
+  <svg {...svg(className)}><circle cx="9" cy="21" r="1" /><circle cx="20" cy="21" r="1" /><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6" /></svg>
+);
+const BookIcon = ({ className }: IconProps) => (
+  <svg {...svg(className)}><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z" /><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z" /></svg>
+);
+const ClockIcon = ({ className }: IconProps) => (
+  <svg {...svg(className)}><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+);
+const TagsIcon = ({ className }: IconProps) => (
+  <svg {...svg(className)}><path d="M4 6h16M4 12h16M4 18h10" /></svg>
+);
+const CloseIcon = ({ className }: IconProps) => (
+  <svg {...svg(className)}><path d="M18 6 6 18M6 6l12 12" /></svg>
+);
+const CheckIcon = ({ className }: IconProps) => (
+  <svg {...svg(className)}><path d="M20 6 9 17l-5-5" /></svg>
+);
+
+// --- Cook --------------------------------------------------------------------
 
 type CookState = 'idle' | 'sending' | 'sent' | 'error';
 
@@ -68,22 +101,27 @@ function useCook() {
   return { state, cook };
 }
 
+const stop = (e: React.SyntheticEvent) => e.stopPropagation();
+
 function CookButton({ state, onCook, className = '' }: { state: CookState | undefined; onCook: () => void; className?: string }) {
-  const label = state === 'sending' ? '…' : state === 'sent' ? "נשלח לצ'אט ✓" : state === 'error' ? 'שגיאה — נסו שוב' : '🛒 אני מכין את זה';
   return (
     <button
       onClick={(e) => {
         e.stopPropagation();
         if (state !== 'sending') onCook();
       }}
-      onPointerDown={(e) => e.stopPropagation()}
+      onPointerDown={stop}
+      onPointerUp={stop}
       disabled={state === 'sending'}
-      className={`rounded-full px-5 py-3 text-base font-semibold bg-white text-black active:scale-95 transition ${className}`}
+      className={`inline-flex items-center justify-center gap-2 rounded-full px-5 py-3 text-base font-semibold bg-white text-black active:scale-95 transition ${className}`}
     >
-      {label}
+      {state === 'sent' ? <CheckIcon /> : <CartIcon />}
+      {state === 'sending' ? '…' : state === 'sent' ? "נשלח לצ'אט" : state === 'error' ? 'שגיאה — נסו שוב' : 'אני מכין את זה'}
     </button>
   );
 }
+
+// --- Cards ---------------------------------------------------------------------
 
 function Slideshow({ item, active }: { item: FeedItem; active: boolean }) {
   const [index, setIndex] = useState(0);
@@ -109,56 +147,38 @@ function Slideshow({ item, active }: { item: FeedItem; active: boolean }) {
 }
 
 function Card({
-  item, active, preload, near, muted, onToggleMute, onAutoplayBlocked, onOpen, cookState, onCook,
+  item, active, near, muted, slotRef, onTap, onHold, onRelease, onToggleMute, onOpen, cookState, onCook,
 }: {
   item: FeedItem;
   active: boolean;
-  preload: boolean;
   /** Within a couple of cards of the active one — only these render media at all. */
   near: boolean;
   muted: boolean;
+  /** Where the shared <video> is mounted while this card is active. */
+  slotRef: (el: HTMLDivElement | null) => void;
+  onTap: () => void;
+  onHold: () => void;
+  onRelease: () => void;
   onToggleMute: () => void;
-  /** iOS refuses unmuted play() without a tap on that element: fall back to muted. */
-  onAutoplayBlocked: () => void;
   onOpen: () => void;
   cookState: CookState | undefined;
   onCook: () => void;
 }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
   const hold = useRef<{ timer: ReturnType<typeof setTimeout> | null; held: boolean; x: number; y: number } | null>(null);
-  const [badge, setBadge] = useState<string | null>(null);
 
-  useEffect(() => {
-    const v = videoRef.current;
-    if (!v) return;
-    v.muted = muted;
-    if (active) {
-      v.play().catch(() => {
-        if (v.muted) return;
-        v.muted = true;
-        onAutoplayBlocked();
-        v.play().catch(() => undefined);
-      });
-    } else v.pause();
-  }, [active, muted, onAutoplayBlocked]);
-
-  function flash(text: string) {
-    setBadge(text);
-    setTimeout(() => setBadge(null), 700);
-  }
-
-  // Instagram-style: tap toggles sound, press-and-hold pauses, swipe scrolls.
+  // Instagram-style: tap toggles sound, press-and-hold pauses, swipe scrolls (the
+  // browser fires pointercancel when a scroll starts, so a swipe is never a tap).
   function onPointerDown(e: React.PointerEvent) {
     const state = { timer: null as ReturnType<typeof setTimeout> | null, held: false, x: e.clientX, y: e.clientY };
     state.timer = setTimeout(() => {
       state.held = true;
-      videoRef.current?.pause();
+      onHold();
     }, HOLD_MS);
     hold.current = state;
   }
   function cancel() {
     if (hold.current?.timer) clearTimeout(hold.current.timer);
-    if (hold.current?.held && active) videoRef.current?.play().catch(() => undefined);
+    if (hold.current?.held) onRelease();
     hold.current = null;
   }
   function onPointerMove(e: React.PointerEvent) {
@@ -170,10 +190,7 @@ function Card({
     if (!h) return;
     const wasHold = h.held;
     cancel();
-    if (!wasHold && item.hasVideo) {
-      flash(muted ? '🔊' : '🔇');
-      onToggleMute();
-    }
+    if (!wasHold && item.hasVideo) onTap();
   }
 
   return (
@@ -187,35 +204,41 @@ function Card({
       onPointerCancel={cancel}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {!near ? null : item.hasVideo ? (
-        <video
-          ref={videoRef}
-          src={active || preload ? `/api/recipes/${item.id}/video` : undefined}
-          poster={item.images[0] ? imageUrl(item.id, item.images[0]) : undefined}
-          playsInline
-          muted
-          loop
-          preload={active || preload ? 'auto' : 'none'}
-          className="absolute inset-0 w-full h-full object-cover"
-        />
-      ) : (
-        <Slideshow item={item} active={active} />
+      {near && item.hasVideo && item.images[0] && (
+        // The cover shows until the shared player is mounted here and has a frame.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={imageUrl(item.id, item.images[0])} alt="" className="absolute inset-0 w-full h-full object-cover" />
       )}
-
-      {badge && (
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <span className="text-5xl bg-black/50 rounded-full p-5">{badge}</span>
-        </div>
-      )}
+      {near && !item.hasVideo && <Slideshow item={item} active={active} />}
+      {item.hasVideo && <div ref={slotRef} className="absolute inset-0" />}
 
       <div
         dir="rtl"
         className="absolute inset-x-0 bottom-0 px-5 pt-24 pb-[max(1.5rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-black/90 via-black/50 to-transparent text-white font-sans"
       >
-        <h2 className="text-2xl font-bold leading-tight mb-1">{item.title}</h2>
-        <div className="text-sm text-white/80 mb-4 flex flex-wrap gap-x-2">
-          {item.tags.map((t) => <span key={t}>#{t.replace(/\s+/g, '_')}</span>)}
-          {item.totalMinutes ? <span>⏱ {item.totalMinutes} דק׳</span> : null}
+        <div className="flex items-end justify-between gap-3 mb-4">
+          <div>
+            <h2 className="text-2xl font-bold leading-tight">{item.title}</h2>
+            {item.totalMinutes ? (
+              <div className="mt-1 text-sm text-white/80 inline-flex items-center gap-1">
+                <ClockIcon className="w-4 h-4" /> {item.totalMinutes} דק׳
+              </div>
+            ) : null}
+          </div>
+          {item.hasVideo && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleMute();
+              }}
+              onPointerDown={stop}
+              onPointerUp={stop}
+              aria-label={muted ? 'הפעל קול' : 'השתק'}
+              className="shrink-0 rounded-full p-2.5 bg-black/40 backdrop-blur border border-white/20"
+            >
+              {muted ? <SpeakerOff /> : <SpeakerOn />}
+            </button>
+          )}
         </div>
         <div className="flex gap-3 items-center">
           <CookButton state={cookState} onCook={onCook} />
@@ -224,10 +247,11 @@ function Card({
               e.stopPropagation();
               onOpen();
             }}
-            onPointerDown={(e) => e.stopPropagation()}
-            className="rounded-full px-4 py-3 text-base bg-white/15 backdrop-blur active:scale-95 transition"
+            onPointerDown={stop}
+            onPointerUp={stop}
+            className="inline-flex items-center gap-2 rounded-full px-4 py-3 text-base bg-white/15 backdrop-blur active:scale-95 transition"
           >
-            📖 מתכון
+            <BookIcon /> מתכון
           </button>
         </div>
       </div>
@@ -245,18 +269,18 @@ function DetailSheet({ id, onClose, cookState, onCook }: { id: number; onClose: 
     <div className="fixed inset-0 z-[60] bg-black/60" onClick={onClose}>
       <div
         dir="rtl"
-        onClick={(e) => e.stopPropagation()}
+        onClick={stop}
         className="absolute inset-x-0 bottom-0 max-h-[85dvh] overflow-y-auto rounded-t-3xl bg-neutral-950 text-white font-sans px-5 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
       >
         <div className="flex items-start justify-between mb-3">
           <h2 className="text-xl font-bold">{recipe?.title ?? '…'}</h2>
-          <button onClick={onClose} className="text-2xl leading-none px-2" aria-label="סגור">✕</button>
+          <button onClick={onClose} className="p-1" aria-label="סגור"><CloseIcon className="w-6 h-6" /></button>
         </div>
         {recipe && (
           <>
-            <div className="text-sm text-white/60 mb-4 flex gap-3">
-              {recipe.totalMinutes ? <span>⏱ {recipe.totalMinutes} דק׳</span> : null}
-              {recipe.servings ? <span>🍽 {recipe.servings} מנות</span> : null}
+            <div className="text-sm text-white/60 mb-4 flex gap-4">
+              {recipe.totalMinutes ? <span className="inline-flex items-center gap-1"><ClockIcon className="w-4 h-4" /> {recipe.totalMinutes} דק׳</span> : null}
+              {recipe.servings ? <span>{recipe.servings} מנות</span> : null}
             </div>
             <h3 className="font-semibold mb-2">מרכיבים</h3>
             <ul className="mb-5 space-y-1 text-[15px]">
@@ -281,17 +305,60 @@ function DetailSheet({ id, onClose, cookState, onCook }: { id: number; onClose: 
   );
 }
 
+function TagsDrawer({ total, tags, active, onPick, onClose }: {
+  total: number | null;
+  tags: { tag: string; count: number }[];
+  active: string | null;
+  onPick: (tag: string | null) => void;
+  onClose: () => void;
+}) {
+  const row = (label: string, count: number | null, value: string | null) => (
+    <button
+      key={value ?? 'all'}
+      onClick={() => onPick(value)}
+      className={`w-full flex justify-between items-center px-4 py-3 rounded-xl text-right ${active === value ? 'bg-white text-black' : 'hover:bg-white/10'}`}
+    >
+      <span>{label}</span>
+      {count !== null && <span className={active === value ? 'text-black/60' : 'text-white/50'}>{count}</span>}
+    </button>
+  );
+  return (
+    <div className="fixed inset-0 z-[70] bg-black/60" onClick={onClose}>
+      <aside
+        dir="rtl"
+        data-testid="tags-drawer"
+        onClick={stop}
+        className="absolute top-0 bottom-0 right-0 w-72 max-w-[85vw] overflow-y-auto bg-neutral-950 text-white font-sans p-3 pt-[max(1rem,env(safe-area-inset-top))]"
+      >
+        <div className="flex items-center justify-between px-2 mb-2">
+          <h2 className="font-semibold">תגיות</h2>
+          <button onClick={onClose} className="p-1" aria-label="סגור"><CloseIcon className="w-6 h-6" /></button>
+        </div>
+        {row(`הכל (${total ?? '…'})`, null, null)}
+        {tags.map((t) => row(`${t.tag} (${t.count})`, null, t.tag))}
+      </aside>
+    </div>
+  );
+}
+
+// --- Feed ----------------------------------------------------------------------
+
 export function Feed() {
-  const [chips, setChips] = useState<string[]>([]);
+  const [allTags, setAllTags] = useState<{ tag: string; count: number }[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
   const [tag, setTag] = useState<string | null>(null);
   const [items, setItems] = useState<FeedItem[] | null>(null);
   const [error, setError] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [muted, setMuted] = useState(true);
   const [detail, setDetail] = useState<number | null>(null);
+  const [drawer, setDrawer] = useState(false);
+  const [flash, setFlash] = useState<'on' | 'off' | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const slots = useRef(new Map<number, HTMLDivElement>());
+  const player = useRef<HTMLVideoElement | null>(null);
+  const mutedRef = useRef(true);
   const { state: cookState, cook } = useCook();
-  const muteAll = useCallback(() => setMuted(true), []);
 
   // Telegram Mini App setup (the script loads after hydration, so poll briefly).
   useEffect(() => {
@@ -309,18 +376,85 @@ export function Feed() {
     return () => clearInterval(t);
   }, []);
 
+  // One <video> for the whole feed, moved into the active card. iOS remembers that
+  // the user tapped *this element* to turn sound on, so the sound survives swipes.
+  useEffect(() => {
+    const v = document.createElement('video');
+    v.playsInline = true;
+    v.setAttribute('playsinline', '');
+    v.setAttribute('webkit-playsinline', '');
+    v.muted = true;
+    v.loop = true;
+    v.preload = 'auto';
+    v.className = 'absolute inset-0 w-full h-full object-cover';
+    player.current = v;
+    return () => {
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+      v.remove();
+      player.current = null;
+    };
+  }, []);
+
+  const play = useCallback(() => {
+    const v = player.current;
+    if (!v) return;
+    v.play().catch(() => {
+      // Sound refused without a tap (first video, or a browser that forgot): play muted.
+      if (v.muted) return;
+      v.muted = true;
+      mutedRef.current = true;
+      setMuted(true);
+      v.play().catch(() => undefined);
+    });
+  }, []);
+
+  useEffect(() => {
+    const v = player.current;
+    if (!v) return;
+    const item = items?.[activeIndex];
+    const slot = item ? slots.current.get(item.id) : undefined;
+    if (!item || !item.hasVideo || !slot || detail !== null || drawer) {
+      v.pause();
+      if (!item?.hasVideo || !slot) v.remove();
+      return;
+    }
+    if (v.parentElement !== slot) slot.appendChild(v);
+    const src = videoUrl(item.id);
+    if (!v.src.endsWith(src)) v.src = src;
+    v.muted = mutedRef.current;
+    play();
+  }, [items, activeIndex, detail, drawer, play]);
+
+  // Must run inside the tap itself: iOS only grants sound to a play() started by a gesture.
+  const toggleMute = useCallback(() => {
+    const v = player.current;
+    const next = !mutedRef.current;
+    mutedRef.current = next;
+    setMuted(next);
+    setFlash(next ? 'off' : 'on');
+    setTimeout(() => setFlash(null), 700);
+    if (v) {
+      v.muted = next;
+      if (v.parentElement) play();
+    }
+  }, [play]);
+
+  const hold = useCallback(() => player.current?.pause(), []);
+  const release = useCallback(() => {
+    if (player.current?.parentElement) play();
+  }, [play]);
+
   useEffect(() => {
     fetch('/api/recipes/tags')
       .then((r) => r.json())
-      .then((d: { tags: { tag: string; count: number }[] }) => {
-        const names = d.tags.map((t) => t.tag);
-        const ordered = [...(names.includes(QUICK_TAG) ? [QUICK_TAG] : []), ...names.filter((t) => t !== QUICK_TAG)];
-        setChips(ordered.slice(0, MAX_CHIPS - 1));
-      })
+      .then((d: { tags: { tag: string; count: number }[] }) => setAllTags(d.tags))
       .catch(() => undefined);
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     setItems(null);
     setError(false);
     const seed = Math.random().toString(36).slice(2);
@@ -331,24 +465,26 @@ export function Feed() {
         return r.json();
       })
       .then((d: { recipes: FeedItem[] }) => {
+        if (cancelled) return;
         setItems(d.recipes);
+        if (!tag) setTotal(d.recipes.length);
         setActiveIndex(0);
         scroller.current?.scrollTo({ top: 0 });
       })
-      .catch(() => setError(true));
+      .catch(() => !cancelled && setError(true));
+    return () => {
+      cancelled = true;
+    };
   }, [tag]);
 
-  // The card that's ≥60% on screen plays; the rest pause.
+  // The card that's ≥60% on screen is the active one.
   useEffect(() => {
     const root = scroller.current;
     if (!root || !items?.length) return;
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting) {
-            const i = Number((entry.target as HTMLElement).dataset.index);
-            setActiveIndex(i);
-          }
+          if (entry.isIntersecting) setActiveIndex(Number((entry.target as HTMLElement).dataset.index));
         }
       },
       { root, threshold: 0.6 },
@@ -357,22 +493,33 @@ export function Feed() {
     return () => observer.disconnect();
   }, [items]);
 
+  const counts = new Map(allTags.map((t) => [t.tag, t.count]));
+  const current = items?.[activeIndex];
   const empty = items !== null && items.length === 0;
+  const pick = (t: string | null) => {
+    setDrawer(false);
+    setTag((prev) => (prev === t ? null : t));
+  };
 
   return (
     <div className="fixed inset-0 z-50 bg-black text-white font-sans">
-      <div dir="rtl" className="absolute top-0 inset-x-0 z-10 flex gap-2 overflow-x-auto px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2 bg-gradient-to-b from-black/70 to-transparent [scrollbar-width:none]">
-        {[null, ...chips].map((c) => (
-          <button
-            key={c ?? 'all'}
-            onClick={() => setTag(c)}
-            className={`shrink-0 rounded-full px-3.5 py-1.5 text-sm border transition ${
-              tag === c ? 'bg-white text-black border-white' : 'bg-black/40 text-white border-white/30'
-            }`}
-          >
-            {c === null ? 'הכל' : c === QUICK_TAG ? `⏱ ${c}` : c}
-          </button>
-        ))}
+      {/* Top: the current recipe's tags with counts, and a menu with all tags */}
+      <div dir="rtl" className="absolute top-0 inset-x-0 z-10 flex items-center gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2 bg-gradient-to-b from-black/70 to-transparent">
+        <button
+          onClick={() => setDrawer(true)}
+          aria-label="כל התגיות"
+          className="shrink-0 rounded-full p-2 bg-black/40 border border-white/30"
+        >
+          <TagsIcon />
+        </button>
+        <div data-testid="top-tags" className="flex gap-2 overflow-x-auto [scrollbar-width:none]">
+          {tag && !current?.tags.includes(tag) && (
+            <Chip label={`${tag} (${counts.get(tag) ?? 0})`} active onClick={() => pick(tag)} />
+          )}
+          {current?.tags.map((t) => (
+            <Chip key={t} label={`${t} (${counts.get(t) ?? 1})`} active={tag === t} onClick={() => pick(t)} />
+          ))}
+        </div>
       </div>
 
       {error && <Centered>לא הצלחתי לטעון את המתכונים</Centered>}
@@ -384,12 +531,17 @@ export function Feed() {
           <div key={item.id} data-index={i}>
             <Card
               item={item}
-              active={i === activeIndex && detail === null}
-              preload={i === activeIndex + 1}
+              active={i === activeIndex}
               near={Math.abs(i - activeIndex) <= NEAR_CARDS}
               muted={muted}
-              onToggleMute={() => setMuted((m) => !m)}
-              onAutoplayBlocked={muteAll}
+              slotRef={(el) => {
+                if (el) slots.current.set(item.id, el);
+                else slots.current.delete(item.id);
+              }}
+              onTap={toggleMute}
+              onHold={hold}
+              onRelease={release}
+              onToggleMute={toggleMute}
               onOpen={() => setDetail(item.id)}
               cookState={cookState[item.id]}
               onCook={() => cook(item.id)}
@@ -398,10 +550,32 @@ export function Feed() {
         ))}
       </div>
 
+      {flash && (
+        <div className="fixed inset-0 z-[55] flex items-center justify-center pointer-events-none">
+          <span className="rounded-full p-5 bg-black/50">
+            {flash === 'on' ? <SpeakerOn className="w-12 h-12" /> : <SpeakerOff className="w-12 h-12" />}
+          </span>
+        </div>
+      )}
+
       {detail !== null && (
         <DetailSheet id={detail} onClose={() => setDetail(null)} cookState={cookState[detail]} onCook={() => cook(detail)} />
       )}
+      {drawer && <TagsDrawer total={total} tags={allTags} active={tag} onPick={pick} onClose={() => setDrawer(false)} />}
     </div>
+  );
+}
+
+function Chip({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className={`shrink-0 rounded-full px-3.5 py-1.5 text-sm border transition ${
+        active ? 'bg-white text-black border-white' : 'bg-black/40 text-white border-white/30'
+      }`}
+    >
+      {label}
+    </button>
   );
 }
 
