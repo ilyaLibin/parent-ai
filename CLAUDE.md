@@ -99,6 +99,10 @@ packages/
 ├── tts/                 # Kokoro TTS service (Python/Flask)
 │   └── app.py           # POST /tts → WAV audio generation
 │
+├── fetcher/             # Isolated reel downloader (Python/Flask + yt-dlp + ffmpeg)
+│   ├── app.py           # /metadata, /media, /jobs, /sessions (burner cookies)
+│   └── fetch_core.py    # Host allowlist, cookie validation, yt-dlp/ffmpeg wrappers
+│
 └── dashboard/           # Next.js admin dashboard
     └── src/app/
         ├── layout.tsx, sidebar.tsx   # Shell with sidebar navigation
@@ -133,11 +137,13 @@ A single generic agent executes any task defined with a prompt in the dashboard 
 4. On `response.functionCalls` present: executes tools, appends `functionResponse` parts, continues
 5. Records steps and token usage in `task_runs` table
 
-**Tool registry** (`tool-registry.ts`): `getMessages`, `transcribeImage`, `sendTelegram`, `sendTelegramAudio`, `listKnowledge`, `getKnowledge`, `getActionItems`, `createActionItem`, `createCalendarEvent`, `createTask`, `listTasks`
+**Tool registry** (`tool-registry.ts`): `getMessages`, `transcribeImage`, `sendTelegram`, `sendTelegramAudio`, `listKnowledge`, `getKnowledge`, `getActionItems`, `createActionItem`, `createCalendarEvent`, `createTask`, `listTasks`, `searchRecipes`, `getRecipe`, `listRecipeTags`
 
 **Barbershop booking** (`agents/kavanu.tools.ts` + `services/kavanu.service.ts`): `getBarberSlots`, `listBarberAppointments`, `proposeBarberBooking`, `proposeBarberCancellation`, `confirmBarberAction`, `requestKavanuLoginCode`, `submitKavanuLoginCode`. Talks to Kavanu's private customer API (the one customers.kavanu.co uses; no public API). Defaults to מספרת רונן לוי / Ronen Levi. Booking and cancelling are two-step: `confirmBarberAction` refuses a proposal created in the same agent run, so the user must reply in between. Credentials live in the `integrations` / `integration_tokens` rows of type `kavanu`. The access token lasts 2h, and the refresh token rotates on every use. The SMS login also sets an account password, which is stored for SMS-free re-login. Logging in via the Kavanu app/site resets that password, after which the bot asks for a new SMS code.
 
 **Harel savings** (`agents/harel.tools.ts` + `services/harel.service.ts` + `services/gmail.service.ts`, routes in `routes/harel.routes.ts`): `checkHarelSavings`, `POST /harel/report` (monthly cron → Telegram), `GET /harel/latest`. Harel has no API — the personal-area report pages POST XML queries to a SharePoint proxy (`HTTP_Proxy_Script.aspx?Action=ExecSQL`) that only works inside a logged-in browser session behind F5 bot protection, so the api container runs headless Chromium (Playwright). Covers the user's own funds plus the kids' accounts the user is guardian of (from `mursheList` in the landing page's `customer-products` response, queried with `ChildId`). Login with ID + phone from the `harel` integration row, one-time code by email, read via Gmail (read-only token stored as integration token `gmail`, connected via `GET /gmail/auth-url`; it shares the Google OAuth client and `/calendar/callback`, told apart by `state=gmail`). Snapshots are JSON files in `data/harel/` (next to the DB); the report is one line per product (total, newest deposit, last completed month's return — from Harel's monthly history for bituach menahalim, otherwise derived from this and the previous snapshot's YTD figures) and flags regular deposits that are late (>38 days) or changed amount. A failed run saves `data/harel/last-error.png`. Harel has no access/refresh tokens, only session cookies, so after each run the Playwright storageState is saved to `data/harel/session.json` (mode 600) and reused until Harel redirects to the login page; a keep-alive (`HAREL_KEEPALIVE_MINUTES`, default 20, 0 = off) touches the personal area with those cookies, and each expiry is appended to `data/harel/session-log.jsonl` (`GET /harel/session`, `POST /harel/session/check`).
+
+**Recipe reels** (`services/recipe.service.ts`, `recipe.extract.ts`, `fetcher.client.ts`, `routes/recipe.routes.ts`, `agents/recipe.tools.ts`, bot `features/recipe.ts`): an Instagram/Facebook reel link sent to the bot (before the general agent; "עדכן" in the message re-imports in place) goes to `POST /recipes/import`. Pipeline: fetcher `/metadata` (caption, cover, id) → Gemini check whether the caption alone has every ingredient with a quantity plus steps (plus a code guard, `isCompleteEnough`) → if not, fetcher `/media` downloads the video and 3 frames, uploaded to the Gemini Files API → structured extraction (`responseSchema`), all in Hebrew, units from a fixed list, tags from a fixed vocabulary + ≤3 free → `recipes` row + images in `data/recipes/<id>/`. Both Gemini calls run with **no tools** — captions/videos are untrusted. Dedupe by resolved URL and by `(source, source_id)`. Each import is a `task_runs` row under the placeholder task `recipe-import`. The **fetcher** container is the only place yt-dlp runs and the only holder of the burner cookies (`./fetcher_state/{instagram,facebook}.txt`, mode 600, gitignored): no `env_file`, no published port, bearer `FETCHER_TOKEN`, host allowlist with yt-dlp's generic extractor disabled, ≤10 min / ≤200 MB, files handed to the api through the `fetch_tmp` volume. It listens on 5070 (not 5060 — fetch refuses the SIP port). Cookies are uploaded from dashboard Settings → "Recipe reels" (api passes them through, never stores them); use throwaway accounts. When Instagram breaks yt-dlp, bump the `yt-dlp==` pin in `packages/fetcher/requirements.txt` and `./deploy.sh fetcher`.
 
 **Ad-hoc agent** (`POST /agent/run`): Takes `{ prompt?, image?, audio? }`. Used by the Telegram bot for free-text chat, photos, and voice messages — every message goes through the full agent with all tools. Both `image` and `audio` (base64 + mediaType) are passed directly to Gemini as `inlineData` parts alongside the prompt/caption — Gemini transcribes/understands audio natively, no separate STT step.
 
@@ -181,6 +187,13 @@ Markdown documents stored in the `knowledge` DB table. Seeded from `packages/sha
 | POST | /knowledge | Create knowledge entry |
 | PUT | /knowledge/:id | Update knowledge entry |
 | DELETE | /knowledge/:id | Delete knowledge entry |
+| POST | /recipes/import | Import a reel link as a recipe (body: `{ url, force? }`) |
+| GET | /recipes | Search recipes (?q=, repeatable ?tag=, ?limit=) |
+| GET | /recipes/tags | Tags with counts |
+| GET | /recipes/:id | Full recipe |
+| GET | /recipes/:id/thumbnails/:file | Cover / frame JPEG |
+| DELETE | /recipes/:id | Delete a recipe and its images |
+| GET/PUT/DELETE | /recipes/sessions[/:site] | Instagram/Facebook cookie status / upload / remove (proxied to fetcher) |
 
 ## DB Tables
 
@@ -191,6 +204,7 @@ Markdown documents stored in the `knowledge` DB table. Seeded from `packages/sha
 - `knowledge` — Knowledge base documents (name, content)
 - `task_runs` — Agent execution history (steps_json, token_usage, success/error)
 - `action_items` — Extracted action items from messages
+- `recipes`, `recipe_tags`, `recipes_fts` — Recipes imported from reels (FTS5 over title, summary, ingredient names, tags)
 - `_meta` — Internal flags (seed tracking)
 
 ## Environment Variables
@@ -208,6 +222,9 @@ Markdown documents stored in the `knowledge` DB table. Seeded from `packages/sha
 | TTS_API_TOKEN | No | TTS service auth token |
 | LOCATION_LAT | No | Latitude for weather data (default: 32.79) |
 | LOCATION_LON | No | Longitude for weather data (default: 34.99) |
+| FETCHER_TOKEN | Yes (for recipes) | Shared bearer secret between api and fetcher |
+| FETCHER_URL | No | Fetcher base URL (default: http://127.0.0.1:5070; compose sets http://fetcher:5070) |
+| FETCH_TMP_DIR | No | Scratch dir shared by api and fetcher (default: ./data/fetch_tmp; compose sets /fetch_tmp) |
 
 ## Running
 
@@ -219,6 +236,7 @@ npm run dev:telegram     # Telegram bot
 npm run dev:cron         # Cron job runner
 npm run dev:dashboard    # Next.js dashboard (Turbopack HMR)
 npm run dev:tts          # Kokoro TTS service
+npm run dev:fetcher      # Reel fetcher (needs FETCHER_TOKEN; venv in packages/fetcher)
 
 # CLI
 npm run cli -- groups    # List tracked groups
