@@ -38,9 +38,12 @@ bot.api.setMyCommands([
 
 // The recipe feed one tap away, next to the message box.
 const recipeFeedUrl = feedUrl();
-if (recipeFeedUrl) {
+// Set for the user's chat: Telegram accepts a web_app default menu button but keeps
+// reporting (and showing) "commands", while the per-chat button takes effect.
+const menuChatId = Number(process.env.TELEGRAM_CHAT_ID);
+if (recipeFeedUrl && menuChatId) {
   bot.api
-    .setChatMenuButton({ menu_button: { type: 'web_app', text: '🍽 מתכונים', web_app: { url: recipeFeedUrl } } })
+    .setChatMenuButton({ chat_id: menuChatId, menu_button: { type: 'web_app', text: '🍽 מתכונים', web_app: { url: recipeFeedUrl } } })
     .catch((err) => console.error('[bot] setChatMenuButton failed:', err));
 }
 
