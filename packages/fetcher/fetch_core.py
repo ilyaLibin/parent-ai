@@ -228,6 +228,7 @@ def fetch_media(url, site, cookie_file, job_dir):
     video = os.path.join(job_dir, 'video.mp4')
     if files[0] != 'video.mp4':
         os.replace(os.path.join(job_dir, files[0]), video)
+    normalize_video(video)
     frames = extract_frames(job_dir, video, info.get('duration'))
     return {'video': 'video.mp4', 'frames': frames}
 
@@ -260,3 +261,41 @@ def extract_frames(job_dir, video, duration):
         if r.returncode == 0 and os.path.exists(out):
             frames.append(f'frame{i}.jpg')
     return frames
+
+
+NORMALIZE_TIMEOUT_SEC = 150
+
+
+def _codec(video, stream):
+    r = subprocess.run(
+        ['ffprobe', '-v', 'error', '-select_streams', stream, '-show_entries', 'stream=codec_name,pix_fmt',
+         '-of', 'csv=p=0', video],
+        capture_output=True, text=True, timeout=30,
+    )
+    return r.stdout.strip().split(',') if r.stdout.strip() else []
+
+
+def normalize_video(video):
+    """Make the stored video play on iPhone and start fast: H.264 (yuv420p) + AAC with
+    the moov index first (+faststart). Already-compatible files are only remuxed."""
+    v = _codec(video, 'v:0')
+    a = _codec(video, 'a:0')
+    compatible = v[:1] == ['h264'] and (len(v) < 2 or v[1] == 'yuv420p') and (not a or a[:1] == ['aac'])
+    out = video + '.norm.mp4'
+    if compatible:
+        args = ['-c', 'copy']
+    else:
+        args = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-vf', "scale='trunc(min(720,iw)/2)*2':-2",
+                '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k']
+    try:
+        r = subprocess.run(
+            ['ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-i', video, *args, '-movflags', '+faststart', out],
+            capture_output=True, timeout=NORMALIZE_TIMEOUT_SEC,
+        )
+    except subprocess.TimeoutExpired as e:
+        raise FetchError('unavailable', None, 'normalize timeout') from e
+    if r.returncode != 0 or not os.path.exists(out):
+        if os.path.exists(out):
+            os.remove(out)
+        raise FetchError('unavailable', None, 'normalize failed')
+    os.replace(out, video)

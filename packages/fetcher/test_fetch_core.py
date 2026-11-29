@@ -112,3 +112,38 @@ def test_ytdlp_never_writes_back_to_the_stored_cookie_file(tmp_path, monkeypatch
     assert stored.read_text() == IG
     import os
     assert not os.path.exists(seen['cookiefile'])
+
+
+def _probe(path, stream, field):
+    import subprocess
+    return subprocess.run(['ffprobe', '-v', 'error', '-select_streams', stream, '-show_entries', f'stream={field}',
+                           '-of', 'csv=p=0', str(path)], capture_output=True, text=True).stdout.strip()
+
+
+def test_normalize_h264_moves_moov_first(tmp_path):
+    import subprocess
+    from fetch_core import normalize_video
+    video = tmp_path / 'video.mp4'
+    subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=2:size=160x120:rate=10',
+                    '-f', 'lavfi', '-i', 'sine=duration=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+                    '-shortest', str(video)], check=True)
+    data = video.read_bytes()
+    assert data.find(b'moov') > data.find(b'mdat')  # default: index at the end
+    normalize_video(str(video))
+    data = video.read_bytes()
+    assert 0 < data.find(b'moov') < data.find(b'mdat')
+    assert _probe(video, 'v:0', 'codec_name') == 'h264'
+
+
+def test_normalize_vp9_webm_becomes_h264(tmp_path):
+    import subprocess
+    from fetch_core import normalize_video
+    video = tmp_path / 'video.mp4'
+    subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=2:size=160x120:rate=10',
+                    '-c:v', 'libvpx-vp9', '-f', 'webm', str(video)], check=True)
+    assert _probe(video, 'v:0', 'codec_name') == 'vp9'
+    normalize_video(str(video))
+    assert _probe(video, 'v:0', 'codec_name') == 'h264'
+    assert _probe(video, 'v:0', 'pix_fmt') == 'yuv420p'
+    data = video.read_bytes()
+    assert 0 < data.find(b'moov') < data.find(b'mdat')
