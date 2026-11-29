@@ -110,6 +110,7 @@ packages/
         ├── runs/                     # Global task run history
         ├── knowledge/                # Knowledge base CRUD
         ├── messages/                 # WhatsApp message viewer
+        ├── feed/                     # Recipe swipe feed (Telegram Mini App, no sidebar)
         └── components/
             └── schedule-input.tsx    # Cron schedule input with AI translation
 ```
@@ -145,6 +146,8 @@ A single generic agent executes any task defined with a prompt in the dashboard 
 
 **Recipe reels** (`services/recipe.service.ts`, `recipe.extract.ts`, `fetcher.client.ts`, `routes/recipe.routes.ts`, `agents/recipe.tools.ts`, bot `features/recipe.ts`): an Instagram/Facebook reel link sent to the bot (before the general agent; "עדכן" in the message re-imports in place) goes to `POST /recipes/import`. Pipeline: fetcher `/metadata` (caption, cover, id) → Gemini check whether the caption alone has every ingredient with a quantity plus steps (plus a code guard, `isCompleteEnough`) → if not, fetcher `/media` downloads the video and 3 frames, uploaded to the Gemini Files API → structured extraction (`responseSchema`), all in Hebrew, units from a fixed list, tags from a fixed vocabulary + ≤3 free → `recipes` row + images in `data/recipes/<id>/`. Both Gemini calls run with **no tools** — captions/videos are untrusted. Dedupe by resolved URL and by `(source, source_id)`. Each import is a `task_runs` row under the placeholder task `recipe-import`. The **fetcher** container is the only place yt-dlp runs and the only holder of the burner cookies (`./fetcher_state/{instagram,facebook}.txt`, mode 600, gitignored): no `env_file`, no published port, bearer `FETCHER_TOKEN`, host allowlist with yt-dlp's generic extractor disabled, ≤10 min / ≤200 MB, files handed to the api through the `fetch_tmp` volume. It listens on 5070 (not 5060 — fetch refuses the SIP port). Cookies are uploaded from dashboard Settings → "Recipe reels" (api passes them through, never stores them); use throwaway accounts. When Instagram breaks yt-dlp, bump the `yt-dlp==` pin in `packages/fetcher/requirements.txt` and `./deploy.sh fetcher`.
 
+**Recipe feed** (dashboard `app/feed/`, api `services/recipe.feed.ts` + routes in `recipe.routes.ts`, bot `features/feed.ts`): a full-screen swipe feed opened as a Telegram Mini App — `/recipes` and the chat menu button open `FEED_URL` (the dashboard's public https `/feed`, behind the same Cloudflare Access login as the rest of the dashboard — "B1"; the documented upgrade "B2" is an Access Bypass rule for only the feed paths plus Telegram `initData` HMAC verification). Every import now keeps the reel video (`data/recipes/<id>/video.mp4`, `recipes.has_video`); the fetcher normalizes it to H.264/AAC with `+faststart` so it plays on iPhone. `GET /recipes/feed?tag=&seed=` (seeded shuffle), `GET /recipes/:id/video` (Range, 206/416 — required by iOS), `POST /recipes/:id/cook` sends the ingredients as a `ci:<id>` checklist (the bot's existing checklist buttons) plus the steps, plain text, to `TELEGRAM_CHAT_ID`. Gestures: tap = sound, hold = pause, 📖 = recipe sheet. Older recipes without video show their images as a slideshow until re-imported with "עדכן".
+
 **Ad-hoc agent** (`POST /agent/run`): Takes `{ prompt?, image?, audio? }`. Used by the Telegram bot for free-text chat, photos, and voice messages — every message goes through the full agent with all tools. Both `image` and `audio` (base64 + mediaType) are passed directly to Gemini as `inlineData` parts alongside the prompt/caption — Gemini transcribes/understands audio natively, no separate STT step.
 
 ### DB-driven task system
@@ -157,7 +160,7 @@ Tasks (cron_jobs) are managed via the dashboard or API. Each task has:
 Markdown documents stored in the `knowledge` DB table. Seeded from `packages/shared/knowledge/*.md` on startup (INSERT OR IGNORE — won't overwrite). Agents can read knowledge via `listKnowledge` and `getKnowledge` tools.
 
 ### grammY Telegram bot
-- **Commands**: `/report` (agent school report), `/today` (today's schedule), `/summary` (all groups), `/status`, `/groups`
+- **Commands**: `/report` (agent school report), `/today` (today's schedule), `/summary` (all groups), `/status`, `/groups`, `/recipes` (recipe feed Mini App)
 - **Free-text chat**: Every message is sent to the generic agent via `POST /agent/run` — full tool access (messages, images, knowledge, Telegram, TTS audio, calendar)
 - `/report` and `/today` execute tasks by name via `POST /task/:id/execute`
 - Calls api service via HTTP (no direct DB access)
@@ -193,6 +196,9 @@ Markdown documents stored in the `knowledge` DB table. Seeded from `packages/sha
 | GET | /recipes/:id | Full recipe |
 | GET | /recipes/:id/thumbnails/:file | Cover / frame JPEG |
 | DELETE | /recipes/:id | Delete a recipe and its images |
+| GET | /recipes/feed | Swipe feed items (?tag=, ?seed=) |
+| GET | /recipes/:id/video | Stored reel video (Range requests) |
+| POST | /recipes/:id/cook | Send ingredients checklist + steps to Telegram |
 | GET/PUT/DELETE | /recipes/sessions[/:site] | Instagram/Facebook cookie status / upload / remove (proxied to fetcher) |
 
 ## DB Tables
@@ -224,6 +230,7 @@ Markdown documents stored in the `knowledge` DB table. Seeded from `packages/sha
 | LOCATION_LON | No | Longitude for weather data (default: 34.99) |
 | FETCHER_TOKEN | Yes (for recipes) | Shared bearer secret between api and fetcher |
 | FETCHER_URL | No | Fetcher base URL (default: http://127.0.0.1:5070; compose sets http://fetcher:5070) |
+| FEED_URL | No | Public https URL of the dashboard's /feed, for the bot's Mini App buttons |
 | FETCH_TMP_DIR | No | Scratch dir shared by api and fetcher (default: ./data/fetch_tmp; compose sets /fetch_tmp) |
 
 ## Running
