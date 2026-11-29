@@ -1,7 +1,11 @@
 import { Hono } from 'hono';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { getRecipe, searchRecipes, listRecipeTags, deleteRecipe } from '@parent-ai/shared';
+import { Readable } from 'node:stream';
+import { randomUUID } from 'node:crypto';
+import { getRecipe, searchRecipes, listRecipeTags, deleteRecipe, listRecipesForFeed, createChecklistItem } from '@parent-ai/shared';
+import { parseRange, seededShuffle, feedItems, buildCookMessages, MAX_CHECKLIST_BUTTONS } from '../services/recipe.feed.js';
+import { sendTelegramPlain, sendTelegramWithKeyboard } from '../services/telegram.service.js';
 import { importRecipe, recipeDir, RecipeImportError } from '../services/recipe.service.js';
 import { fetcherSessions, fetcherPutSession, fetcherDeleteSession } from '../services/fetcher.client.js';
 
@@ -31,6 +35,14 @@ recipes.get('/recipes', (c) => {
 });
 
 recipes.get('/recipes/tags', (c) => c.json({ tags: listRecipeTags() }));
+
+// Swipe feed: every matching recipe, shuffled by a per-session seed so the order is
+// stable while scrolling and fresh each time the feed opens.
+recipes.get('/recipes/feed', (c) => {
+  const tags = c.req.queries('tag') ?? [];
+  const seed = c.req.query('seed') || randomUUID();
+  return c.json({ recipes: feedItems(seededShuffle(listRecipesForFeed({ tags }), seed)) });
+});
 
 // Session management for the Settings page — passed straight through to the fetcher,
 // which alone stores the cookies. Never logged or kept here.
@@ -86,6 +98,47 @@ recipes.get('/recipes/:id/thumbnails/:file', (c) => {
   const path = join(recipeDir(id), file);
   if (!existsSync(path)) return c.json({ error: 'Not found' }, 404);
   return c.body(readFileSync(path), 200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=86400' });
+});
+
+function recipeId(raw: string): number | null {
+  return /^\d+$/.test(raw) ? Number(raw) : null;
+}
+
+recipes.get('/recipes/:id/video', (c) => {
+  const id = recipeId(c.req.param('id'));
+  if (id === null) return c.json({ error: 'bad_request' }, 400);
+  const path = join(recipeDir(id), 'video.mp4');
+  if (!existsSync(path)) return c.json({ error: 'Not found' }, 404);
+  const size = statSync(path).size;
+  const range = parseRange(c.req.header('range'), size);
+  const common = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=86400' };
+  if (range === 'invalid') {
+    return c.body(null, 416, { ...common, 'Content-Range': `bytes */${size}` });
+  }
+  if (range === 'none') {
+    const stream = Readable.toWeb(createReadStream(path)) as ReadableStream;
+    return c.body(stream, 200, { ...common, 'Content-Length': String(size) });
+  }
+  const stream = Readable.toWeb(createReadStream(path, { start: range.start, end: range.end })) as ReadableStream;
+  return c.body(stream, 206, {
+    ...common,
+    'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
+    'Content-Length': String(range.end - range.start + 1),
+  });
+});
+
+// "I'll make this": ingredients as a tappable checklist, then the steps, to the user's chat.
+recipes.post('/recipes/:id/cook', async (c) => {
+  const id = recipeId(c.req.param('id'));
+  if (id === null) return c.json({ error: 'bad_request' }, 400);
+  const recipe = getRecipe(id);
+  if (!recipe) return c.json({ error: 'Not found' }, 404);
+  const ids = recipe.ingredients.slice(0, MAX_CHECKLIST_BUTTONS).map((ing) =>
+    createChecklistItem({ label: ing.text, entity_type: 'recipe', entity_id: String(recipe.id) }).id);
+  const { checklist, steps } = buildCookMessages(recipe, ids);
+  await sendTelegramWithKeyboard(checklist.text, checklist.keyboard);
+  for (const message of steps) await sendTelegramPlain(message);
+  return c.json({ ok: true });
 });
 
 recipes.delete('/recipes/:id', (c) => {

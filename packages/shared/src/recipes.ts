@@ -209,3 +209,14 @@ export const deleteRecipe = (id: number): boolean => db.transaction(() => {
   db.prepare('DELETE FROM recipes_fts WHERE rowid = ?').run(id);
   return db.prepare('DELETE FROM recipes WHERE id = ?').run(id).changes > 0;
 })();
+
+/** Every recipe matching all `tags` (or all recipes), newest first — for the swipe feed. */
+export function listRecipesForFeed(opts: { tags?: string[]; limit?: number } = {}): Recipe[] {
+  const tags = opts.tags ?? [];
+  const where = tags.map(() => 'EXISTS (SELECT 1 FROM recipe_tags t WHERE t.recipe_id = r.id AND t.tag = ?)');
+  const rows = db.prepare(`
+    SELECT r.* FROM recipes r ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+    ORDER BY r.id DESC LIMIT ?
+  `).all(...tags, opts.limit ?? 500) as RecipeRow[];
+  return rows.map(fromRow);
+}

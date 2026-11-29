@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  insertRecipe, updateRecipe, getRecipe, findRecipe, searchRecipes, listRecipeTags, deleteRecipe, buildFtsQuery,
+  insertRecipe, updateRecipe, getRecipe, findRecipe, searchRecipes, listRecipeTags, deleteRecipe, buildFtsQuery, listRecipesForFeed,
   type RecipeInput,
 } from './recipes.js';
 
@@ -96,4 +96,12 @@ test('hasVideo round-trips and defaults to false', () => {
   const { hasVideo: _omit, ...rest } = recipe();
   const without = insertRecipe(rest as RecipeInput);
   assert.equal(getRecipe(without.id)!.hasVideo, false);
+});
+
+test('listRecipesForFeed returns full recipes, AND-matching tags, beyond the search cap', () => {
+  const ids = Array.from({ length: 55 }, () => insertRecipe(recipe({ tags: ['פיד'] })).id);
+  const all = listRecipesForFeed({ tags: ['פיד'] });
+  assert.equal(all.length, 55);
+  assert.ok(all.every((r) => ids.includes(r.id) && Array.isArray(r.ingredients)));
+  assert.deepEqual(listRecipesForFeed({ tags: ['פיד', 'אין-כזה'] }), []);
 });

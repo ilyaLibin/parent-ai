@@ -1,0 +1,17 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { recipes } from './recipe.routes.js';
+
+test('feed with an unknown tag is empty, not an error', async () => {
+  const res = await recipes.request('/recipes/feed?tag=nonexistent');
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { recipes: [] });
+});
+
+test('video route rejects a non-numeric id', async () => {
+  assert.equal((await recipes.request('/recipes/abc/video')).status, 400);
+});
+
+test('cook for a missing recipe is 404', async () => {
+  assert.equal((await recipes.request('/recipes/99999/cook', { method: 'POST' })).status, 404);
+});

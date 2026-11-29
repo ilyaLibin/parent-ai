@@ -6,7 +6,7 @@
     "build": "tsc",
     "dev": "tsx --watch src/index.ts",
     "start": "node dist/index.js",
-    "test": "DB_PATH=$(mktemp -d)/t.db node --import tsx --test src/*/*.test.ts"
+    "test": "DB_PATH=$(mktemp -d)/t.db node --import tsx --test --test-concurrency=1 src/*/*.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.22.0",
