@@ -1,0 +1,205 @@
+import { db } from './db.js';
+
+export interface Ingredient {
+  text: string;
+  name: string;
+  quantity: number | null;
+  quantityMax: number | null;
+  unit: string | null;
+  note: string | null;
+  group: string | null;
+}
+
+export interface RecipeInput {
+  source: 'instagram' | 'facebook';
+  sourceUrl: string;
+  sourceId: string | null;
+  author: string | null;
+  caption: string | null;
+  title: string;
+  summary: string | null;
+  servings: number | null;
+  totalMinutes: number | null;
+  cuisine: string | null;
+  ingredients: Ingredient[];
+  steps: string[];
+  tags: string[];
+  thumbnails: string[];
+  usedVideo: boolean;
+  durationSec: number | null;
+}
+
+export interface Recipe extends RecipeInput {
+  id: number;
+  createdAt: string;
+}
+
+export interface RecipeSummary {
+  id: number;
+  title: string;
+  tags: string[];
+  totalMinutes: number | null;
+  cover: string | null;
+}
+
+interface RecipeRow {
+  id: number;
+  source: 'instagram' | 'facebook';
+  source_url: string;
+  source_id: string | null;
+  author: string | null;
+  caption: string | null;
+  title: string;
+  summary: string | null;
+  servings: number | null;
+  total_minutes: number | null;
+  cuisine: string | null;
+  ingredients_json: string;
+  steps_json: string;
+  thumbnails_json: string;
+  used_video: number;
+  duration_sec: number | null;
+  created_at: string;
+}
+
+function tagsFor(id: number): string[] {
+  return (db.prepare('SELECT tag FROM recipe_tags WHERE recipe_id = ? ORDER BY rowid').all(id) as { tag: string }[]).map((t) => t.tag);
+}
+
+function fromRow(row: RecipeRow): Recipe {
+  return {
+    id: row.id,
+    source: row.source,
+    sourceUrl: row.source_url,
+    sourceId: row.source_id,
+    author: row.author,
+    caption: row.caption,
+    title: row.title,
+    summary: row.summary,
+    servings: row.servings,
+    totalMinutes: row.total_minutes,
+    cuisine: row.cuisine,
+    ingredients: JSON.parse(row.ingredients_json),
+    steps: JSON.parse(row.steps_json),
+    tags: tagsFor(row.id),
+    thumbnails: JSON.parse(row.thumbnails_json),
+    usedVideo: row.used_video === 1,
+    durationSec: row.duration_sec,
+    createdAt: row.created_at,
+  };
+}
+
+function rowParams(r: RecipeInput) {
+  return {
+    source: r.source,
+    source_url: r.sourceUrl,
+    source_id: r.sourceId,
+    author: r.author,
+    caption: r.caption,
+    title: r.title,
+    summary: r.summary,
+    servings: r.servings,
+    total_minutes: r.totalMinutes,
+    cuisine: r.cuisine,
+    ingredients_json: JSON.stringify(r.ingredients),
+    steps_json: JSON.stringify(r.steps),
+    thumbnails_json: JSON.stringify(r.thumbnails),
+    used_video: r.usedVideo ? 1 : 0,
+    duration_sec: r.durationSec,
+  };
+}
+
+function writeTagsAndSearch(id: number, r: RecipeInput): void {
+  db.prepare('DELETE FROM recipe_tags WHERE recipe_id = ?').run(id);
+  const insertTag = db.prepare('INSERT OR IGNORE INTO recipe_tags (recipe_id, tag) VALUES (?, ?)');
+  for (const tag of r.tags) insertTag.run(id, tag);
+  db.prepare('DELETE FROM recipes_fts WHERE rowid = ?').run(id);
+  db.prepare('INSERT INTO recipes_fts (rowid, title, summary, ingredients, tags) VALUES (?, ?, ?, ?, ?)')
+    .run(id, r.title, r.summary ?? '', r.ingredients.map((i) => i.name).join(' '), r.tags.join(' '));
+}
+
+export const insertRecipe = (r: RecipeInput): Recipe => db.transaction(() => {
+  const result = db.prepare(`
+    INSERT INTO recipes (source, source_url, source_id, author, caption, title, summary, servings, total_minutes, cuisine,
+      ingredients_json, steps_json, thumbnails_json, used_video, duration_sec)
+    VALUES (@source, @source_url, @source_id, @author, @caption, @title, @summary, @servings, @total_minutes, @cuisine,
+      @ingredients_json, @steps_json, @thumbnails_json, @used_video, @duration_sec)
+  `).run(rowParams(r));
+  const id = Number(result.lastInsertRowid);
+  writeTagsAndSearch(id, r);
+  return getRecipe(id)!;
+})();
+
+/** Overwrite a recipe in place (re-import): same id, new content, tags and search row. */
+export const updateRecipe = (id: number, r: RecipeInput): Recipe => db.transaction(() => {
+  db.prepare(`
+    UPDATE recipes SET source = @source, source_url = @source_url, source_id = @source_id, author = @author,
+      caption = @caption, title = @title, summary = @summary, servings = @servings, total_minutes = @total_minutes,
+      cuisine = @cuisine, ingredients_json = @ingredients_json, steps_json = @steps_json,
+      thumbnails_json = @thumbnails_json, used_video = @used_video, duration_sec = @duration_sec
+    WHERE id = @id
+  `).run({ ...rowParams(r), id });
+  writeTagsAndSearch(id, r);
+  return getRecipe(id)!;
+})();
+
+export function getRecipe(id: number): Recipe | null {
+  const row = db.prepare('SELECT * FROM recipes WHERE id = ?').get(id) as RecipeRow | undefined;
+  return row ? fromRow(row) : null;
+}
+
+export function findRecipe(by: { sourceUrl?: string; source?: string; sourceId?: string }): Recipe | null {
+  let row: RecipeRow | undefined;
+  if (by.sourceUrl) {
+    row = db.prepare('SELECT * FROM recipes WHERE source_url = ?').get(by.sourceUrl) as RecipeRow | undefined;
+  } else if (by.source && by.sourceId) {
+    row = db.prepare('SELECT * FROM recipes WHERE source = ? AND source_id = ?').get(by.source, by.sourceId) as RecipeRow | undefined;
+  }
+  return row ? fromRow(row) : null;
+}
+
+/** Turn free user text into a safe FTS5 query: each word quoted, with prefix match. */
+export function buildFtsQuery(query: string): string | null {
+  const words = query
+    .split(/\s+/)
+    .map((w) => w.replace(/[^\p{L}\p{N}]/gu, ''))
+    .filter(Boolean);
+  return words.length ? words.map((w) => `"${w}"*`).join(' ') : null;
+}
+
+export function searchRecipes(opts: { query?: string; tags?: string[]; limit?: number }): RecipeSummary[] {
+  const limit = Math.min(Math.max(opts.limit ?? 20, 1), 50);
+  const where: string[] = [];
+  const params: unknown[] = [];
+  const fts = opts.query ? buildFtsQuery(opts.query) : null;
+  if (fts) {
+    where.push('r.id IN (SELECT rowid FROM recipes_fts WHERE recipes_fts MATCH ?)');
+    params.push(fts);
+  }
+  for (const tag of opts.tags ?? []) {
+    where.push('EXISTS (SELECT 1 FROM recipe_tags t WHERE t.recipe_id = r.id AND t.tag = ?)');
+    params.push(tag);
+  }
+  const rows = db.prepare(`
+    SELECT r.id, r.title, r.total_minutes, r.thumbnails_json FROM recipes r
+    ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+    ORDER BY r.id DESC LIMIT ?
+  `).all(...params, limit) as { id: number; title: string; total_minutes: number | null; thumbnails_json: string }[];
+  return rows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    tags: tagsFor(row.id),
+    totalMinutes: row.total_minutes,
+    cover: (JSON.parse(row.thumbnails_json) as string[])[0] ?? null,
+  }));
+}
+
+export function listRecipeTags(): { tag: string; count: number }[] {
+  return db.prepare('SELECT tag, COUNT(*) AS count FROM recipe_tags GROUP BY tag ORDER BY count DESC, tag').all() as { tag: string; count: number }[];
+}
+
+export const deleteRecipe = (id: number): boolean => db.transaction(() => {
+  db.prepare('DELETE FROM recipe_tags WHERE recipe_id = ?').run(id);
+  db.prepare('DELETE FROM recipes_fts WHERE rowid = ?').run(id);
+  return db.prepare('DELETE FROM recipes WHERE id = ?').run(id).changes > 0;
+})();

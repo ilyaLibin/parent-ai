@@ -207,6 +207,39 @@ db.exec(`
     checked INTEGER NOT NULL DEFAULT 0,
     created_at TEXT DEFAULT (datetime('now'))
   );
+
+  -- Recipes imported from Instagram/Facebook reels (api services/recipe.service.ts).
+  -- Content is Hebrew; caption is the raw original. Images live in <data>/recipes/<id>/.
+  CREATE TABLE IF NOT EXISTS recipes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT NOT NULL,
+    source_url TEXT NOT NULL UNIQUE,
+    source_id TEXT,
+    author TEXT,
+    caption TEXT,
+    title TEXT NOT NULL,
+    summary TEXT,
+    servings INTEGER,
+    total_minutes INTEGER,
+    cuisine TEXT,
+    ingredients_json TEXT NOT NULL,
+    steps_json TEXT NOT NULL,
+    thumbnails_json TEXT NOT NULL,
+    used_video INTEGER NOT NULL DEFAULT 0,
+    duration_sec INTEGER,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+  CREATE TABLE IF NOT EXISTS recipe_tags (
+    recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+    tag TEXT NOT NULL,
+    PRIMARY KEY (recipe_id, tag)
+  );
+  CREATE INDEX IF NOT EXISTS idx_recipe_tags_tag ON recipe_tags(tag);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_recipes_source_id ON recipes(source, source_id);
+  -- rowid = recipes.id; maintained in recipes.ts on insert/update/delete.
+  CREATE VIRTUAL TABLE IF NOT EXISTS recipes_fts USING fts5(
+    title, summary, ingredients, tags, tokenize = 'unicode61'
+  );
 `);
 
 // Migrate: add prompt column to task_runs if missing — the actual prompt/message a

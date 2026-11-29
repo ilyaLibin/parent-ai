@@ -1,0 +1,82 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  insertRecipe, updateRecipe, getRecipe, findRecipe, searchRecipes, listRecipeTags, deleteRecipe, buildFtsQuery,
+  type RecipeInput,
+} from './recipes.js';
+
+function recipe(over: Partial<RecipeInput> = {}): RecipeInput {
+  return {
+    source: 'instagram', sourceUrl: `https://www.instagram.com/reel/${Math.random()}/`, sourceId: String(Math.random()),
+    author: 'chef', caption: 'raw', title: 'עוף בסויה', summary: 'מהיר', servings: 4, totalMinutes: 25, cuisine: 'אסייתי',
+    ingredients: [{ text: '500 גרם עוף', name: 'עוף', quantity: 500, quantityMax: null, unit: 'גרם', note: null, group: null },
+      { text: '2 כפות רוטב סויה', name: 'רוטב סויה', quantity: 2, quantityMax: null, unit: 'כף', note: null, group: null }],
+    steps: ['לחתוך', 'לטגן'], tags: ['אסייתי', 'עוף'], thumbnails: ['cover.jpg'], usedVideo: false, durationSec: 60,
+    ...over,
+  };
+}
+
+const asian = insertRecipe(recipe());
+const pasta = insertRecipe(recipe({
+  title: 'פסטה ברוטב עגבניות', tags: ['איטלקי', 'פסטה'], cuisine: 'איטלקי',
+  ingredients: [{ text: 'פסטה', name: 'פסטה', quantity: null, quantityMax: null, unit: null, note: null, group: null }],
+}));
+
+test('insertRecipe round-trips through getRecipe', () => {
+  const r = getRecipe(asian.id)!;
+  assert.equal(r.title, 'עוף בסויה');
+  assert.deepEqual(r.tags.sort(), ['אסייתי', 'עוף'].sort());
+  assert.equal(r.ingredients[1].unit, 'כף');
+  assert.equal(r.usedVideo, false);
+});
+
+test('searchRecipes AND-matches tags', () => {
+  const ids = searchRecipes({ tags: ['אסייתי', 'עוף'] }).map((r) => r.id);
+  assert.ok(ids.includes(asian.id));
+  assert.ok(!ids.includes(pasta.id));
+});
+
+test('searchRecipes finds by ingredient name', () => {
+  const hits = searchRecipes({ query: 'סויה' });
+  assert.ok(hits.some((r) => r.id === asian.id));
+  assert.ok(!hits.some((r) => r.id === pasta.id));
+  assert.equal(hits.find((r) => r.id === asian.id)!.cover, 'cover.jpg');
+});
+
+test('listRecipeTags counts tags', () => {
+  const tags = Object.fromEntries(listRecipeTags().map((t) => [t.tag, t.count]));
+  assert.ok(tags['אסייתי'] >= 1);
+  assert.ok(tags['פסטה'] >= 1);
+});
+
+test('findRecipe by url and by source id', () => {
+  assert.equal(findRecipe({ sourceUrl: asian.sourceUrl })!.id, asian.id);
+  assert.equal(findRecipe({ source: 'instagram', sourceId: asian.sourceId! })!.id, asian.id);
+  assert.equal(findRecipe({ sourceUrl: 'https://nope' }), null);
+});
+
+test('same source id twice is rejected', () => {
+  assert.throws(() => insertRecipe(recipe({ sourceId: asian.sourceId })));
+});
+
+test('updateRecipe keeps the id and rewrites tags and search', () => {
+  const r = updateRecipe(asian.id, recipe({ sourceUrl: asian.sourceUrl, sourceId: asian.sourceId, title: 'קארי עוף', tags: ['הודי'] }));
+  assert.equal(r.id, asian.id);
+  assert.deepEqual(r.tags, ['הודי']);
+  assert.ok(searchRecipes({ query: 'קארי' }).some((x) => x.id === asian.id));
+  assert.ok(!searchRecipes({ tags: ['אסייתי'] }).some((x) => x.id === asian.id));
+});
+
+test('deleteRecipe removes the search row', () => {
+  const r = insertRecipe(recipe({ title: 'שקשוקה מיוחדת' }));
+  assert.equal(deleteRecipe(r.id), true);
+  assert.deepEqual(searchRecipes({ query: 'שקשוקה' }).filter((x) => x.id === r.id), []);
+  assert.equal(getRecipe(r.id), null);
+  assert.equal(deleteRecipe(r.id), false);
+});
+
+test('buildFtsQuery strips FTS syntax', () => {
+  assert.equal(buildFtsQuery('עוף "בתנור" -*:'), '"עוף"* "בתנור"*');
+  assert.equal(buildFtsQuery('  '), null);
+  assert.doesNotThrow(() => searchRecipes({ query: 'עוף "בתנור" -*: AND OR (' }));
+});
