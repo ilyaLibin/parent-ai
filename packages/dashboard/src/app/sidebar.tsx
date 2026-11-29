@@ -20,6 +20,9 @@ export function Sidebar() {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
 
+  // The recipe feed (/feed) is a full-screen Telegram Mini App — no admin chrome.
+  if (pathname.startsWith('/feed')) return null;
+
   return (
     <>
       {/* Hamburger button — mobile only */}
