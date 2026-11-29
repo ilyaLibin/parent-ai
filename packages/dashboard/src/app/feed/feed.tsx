@@ -41,6 +41,7 @@ const MAX_CHIPS = 8;
 const HOLD_MS = 250;
 const SLIDE_MS = 3000;
 const QUICK_TAG = 'מהיר';
+const NEAR_CARDS = 2;
 
 function tg(): TelegramWebApp | undefined {
   return typeof window !== 'undefined' ? window.Telegram?.WebApp : undefined;
@@ -84,13 +85,13 @@ function CookButton({ state, onCook, className = '' }: { state: CookState | unde
   );
 }
 
-function Slideshow({ item }: { item: FeedItem }) {
+function Slideshow({ item, active }: { item: FeedItem; active: boolean }) {
   const [index, setIndex] = useState(0);
   useEffect(() => {
-    if (item.images.length < 2) return;
+    if (!active || item.images.length < 2) return;
     const t = setInterval(() => setIndex((i) => (i + 1) % item.images.length), SLIDE_MS);
     return () => clearInterval(t);
-  }, [item.images.length]);
+  }, [active, item.images.length]);
   if (!item.images.length) return <div className="absolute inset-0 bg-neutral-900" />;
   return (
     <>
@@ -108,13 +109,17 @@ function Slideshow({ item }: { item: FeedItem }) {
 }
 
 function Card({
-  item, active, preload, muted, onToggleMute, onOpen, cookState, onCook,
+  item, active, preload, near, muted, onToggleMute, onAutoplayBlocked, onOpen, cookState, onCook,
 }: {
   item: FeedItem;
   active: boolean;
   preload: boolean;
+  /** Within a couple of cards of the active one — only these render media at all. */
+  near: boolean;
   muted: boolean;
   onToggleMute: () => void;
+  /** iOS refuses unmuted play() without a tap on that element: fall back to muted. */
+  onAutoplayBlocked: () => void;
   onOpen: () => void;
   cookState: CookState | undefined;
   onCook: () => void;
@@ -127,9 +132,15 @@ function Card({
     const v = videoRef.current;
     if (!v) return;
     v.muted = muted;
-    if (active) v.play().catch(() => undefined);
-    else v.pause();
-  }, [active, muted]);
+    if (active) {
+      v.play().catch(() => {
+        if (v.muted) return;
+        v.muted = true;
+        onAutoplayBlocked();
+        v.play().catch(() => undefined);
+      });
+    } else v.pause();
+  }, [active, muted, onAutoplayBlocked]);
 
   function flash(text: string) {
     setBadge(text);
@@ -168,6 +179,7 @@ function Card({
   return (
     <section
       data-id={item.id}
+      data-video={item.hasVideo ? '1' : '0'}
       className="relative h-[100dvh] w-full snap-start snap-always overflow-hidden bg-black select-none"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -175,7 +187,7 @@ function Card({
       onPointerCancel={cancel}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {item.hasVideo ? (
+      {!near ? null : item.hasVideo ? (
         <video
           ref={videoRef}
           src={active || preload ? `/api/recipes/${item.id}/video` : undefined}
@@ -187,7 +199,7 @@ function Card({
           className="absolute inset-0 w-full h-full object-cover"
         />
       ) : (
-        <Slideshow item={item} />
+        <Slideshow item={item} active={active} />
       )}
 
       {badge && (
@@ -279,6 +291,7 @@ export function Feed() {
   const [detail, setDetail] = useState<number | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const { state: cookState, cook } = useCook();
+  const muteAll = useCallback(() => setMuted(true), []);
 
   // Telegram Mini App setup (the script loads after hydration, so poll briefly).
   useEffect(() => {
@@ -373,8 +386,10 @@ export function Feed() {
               item={item}
               active={i === activeIndex && detail === null}
               preload={i === activeIndex + 1}
+              near={Math.abs(i - activeIndex) <= NEAR_CARDS}
               muted={muted}
               onToggleMute={() => setMuted((m) => !m)}
+              onAutoplayBlocked={muteAll}
               onOpen={() => setDetail(item.id)}
               cookState={cookState[item.id]}
               onCook={() => cook(item.id)}

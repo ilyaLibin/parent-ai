@@ -15,3 +15,18 @@ test('video route rejects a non-numeric id', async () => {
 test('cook for a missing recipe is 404', async () => {
   assert.equal((await recipes.request('/recipes/99999/cook', { method: 'POST' })).status, 404);
 });
+
+test('cook that cannot send leaves no checklist rows behind', async () => {
+  const { insertRecipe, db } = await import('@parent-ai/shared');
+  const r = insertRecipe({
+    source: 'instagram', sourceUrl: 'https://www.instagram.com/reel/COOK/', sourceId: 'COOK', author: null, caption: null,
+    title: 't', summary: null, servings: null, totalMinutes: null, cuisine: null,
+    ingredients: [{ text: 'עוף', name: 'עוף', quantity: null, quantityMax: null, unit: null, note: null, group: null }],
+    steps: ['x'], tags: [], thumbnails: [], usedVideo: false, durationSec: null,
+  });
+  const count = () => (db.prepare("SELECT COUNT(*) AS n FROM checklist_items WHERE entity_type = 'recipe'").get() as { n: number }).n;
+  const before = count();
+  const res = await recipes.request(`/recipes/${r.id}/cook`, { method: 'POST' });
+  assert.equal(res.status, 502);
+  assert.equal(count(), before);
+});

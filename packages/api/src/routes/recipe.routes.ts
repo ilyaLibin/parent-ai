@@ -3,7 +3,7 @@ import { createReadStream, existsSync, readFileSync, rmSync, statSync } from 'no
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { randomUUID } from 'node:crypto';
-import { getRecipe, searchRecipes, listRecipeTags, deleteRecipe, listRecipesForFeed, createChecklistItem } from '@parent-ai/shared';
+import { getRecipe, searchRecipes, listRecipeTags, deleteRecipe, listRecipesForFeed, createChecklistItem, deleteChecklistItems } from '@parent-ai/shared';
 import { parseRange, seededShuffle, feedItems, buildCookMessages, MAX_CHECKLIST_BUTTONS } from '../services/recipe.feed.js';
 import { sendTelegramPlain, sendTelegramWithKeyboard } from '../services/telegram.service.js';
 import { importRecipe, recipeDir, RecipeImportError } from '../services/recipe.service.js';
@@ -136,8 +136,21 @@ recipes.post('/recipes/:id/cook', async (c) => {
   const ids = recipe.ingredients.slice(0, MAX_CHECKLIST_BUTTONS).map((ing) =>
     createChecklistItem({ label: ing.text, entity_type: 'recipe', entity_id: String(recipe.id) }).id);
   const { checklist, steps } = buildCookMessages(recipe, ids);
-  await sendTelegramWithKeyboard(checklist.text, checklist.keyboard);
-  for (const message of steps) await sendTelegramPlain(message);
+  try {
+    await sendTelegramWithKeyboard(checklist.text, checklist.keyboard);
+  } catch (err) {
+    deleteChecklistItems(ids); // nothing reached the chat — don't leave orphan rows
+    console.error('[recipes] cook: checklist send failed:', err instanceof Error ? err.message : err);
+    return c.json({ error: 'telegram_failed' }, 502);
+  }
+  // The checklist is in the chat; a failed steps message shouldn't invite a retry that
+  // would send a second checklist.
+  try {
+    for (const message of steps) await sendTelegramPlain(message);
+  } catch (err) {
+    console.error('[recipes] cook: steps send failed:', err instanceof Error ? err.message : err);
+    return c.json({ ok: true, partial: true });
+  }
   return c.json({ ok: true });
 });
 

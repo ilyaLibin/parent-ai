@@ -110,7 +110,7 @@ export type ImportRecipeResult =
   | { ok: true; recipe: ImportedRecipe; duplicate: boolean }
   | { ok: false; error: string; site?: string };
 
-const IMPORT_TIMEOUT_MS = 300_000;
+const IMPORT_TIMEOUT_MS = 600_000;
 
 // An import downloads and analyzes a video — far slower than other calls, and its
 // failures are expected outcomes (blocked, not a recipe) rather than exceptions.

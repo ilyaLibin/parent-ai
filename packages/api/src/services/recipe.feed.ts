@@ -74,8 +74,10 @@ export const MAX_CHECKLIST_BUTTONS = 100; // Telegram's inline keyboard limit
 const MAX_BUTTON_TEXT = 64;
 const MAX_MESSAGE = 4000;
 
+// By code points, so an emoji is never cut in half (Telegram rejects lone surrogates).
 function truncate(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+  const chars = Array.from(text);
+  return chars.length <= max ? text : `${chars.slice(0, max - 1).join('')}…`;
 }
 
 function splitMessages(lines: string[]): string[] {

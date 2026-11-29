@@ -1022,6 +1022,11 @@ export function createChecklistItem(item: { label: string; entity_type?: string 
   return rowToChecklistItem(db.prepare('SELECT * FROM checklist_items WHERE id = ?').get(result.lastInsertRowid) as ChecklistItemRow);
 }
 
+export function deleteChecklistItems(ids: number[]): void {
+  const stmt = db.prepare('DELETE FROM checklist_items WHERE id = ?');
+  db.transaction(() => { for (const id of ids) stmt.run(id); })();
+}
+
 export function getChecklistItemById(id: number): ChecklistItem | undefined {
   const row = db.prepare('SELECT * FROM checklist_items WHERE id = ?').get(id) as ChecklistItemRow | undefined;
   return row ? rowToChecklistItem(row) : undefined;

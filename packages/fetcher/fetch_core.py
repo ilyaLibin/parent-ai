@@ -228,8 +228,13 @@ def fetch_media(url, site, cookie_file, job_dir):
     video = os.path.join(job_dir, 'video.mp4')
     if files[0] != 'video.mp4':
         os.replace(os.path.join(job_dir, files[0]), video)
-    normalize_video(video)
     frames = extract_frames(job_dir, video, info.get('duration'))
+    try:
+        normalize_video(video)
+    except FetchError:
+        # Can't make it iPhone-playable: keep the frames, drop the video.
+        os.remove(video)
+        return {'video': None, 'frames': frames}
     return {'video': 'video.mp4', 'frames': frames}
 
 

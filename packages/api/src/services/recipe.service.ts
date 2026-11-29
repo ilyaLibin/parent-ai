@@ -148,6 +148,8 @@ export async function importRecipe(url: string, opts: { force?: boolean } = {}):
       steps.push({ type: 'text', content: `video unavailable (${code}) — saved without video` });
     }
 
+    // Gemini needs the video when the caption isn't enough.
+    if (!captionEnough && !video) throw new RecipeImportError('unavailable', meta.source);
     const parts: Part[] = [];
     if (!captionEnough && video) {
       const uploaded = await ai.files.upload({ file: join(FETCH_TMP_DIR, video), config: { mimeType: 'video/mp4' } });

@@ -28,7 +28,7 @@ log = logging.getLogger('fetcher')
 TOKEN = os.environ.get('FETCHER_TOKEN', '')
 STATE_DIR = os.environ.get('FETCHER_STATE_DIR', '/state')
 TMP_DIR = os.environ.get('FETCH_TMP_DIR', '/fetch_tmp')
-JOB_TIMEOUT_SEC = 180
+JOB_TIMEOUT_SEC = 300  # download + frames + iPhone normalization
 JOB_MAX_AGE_SEC = 3600
 JOB_ID_RE = re.compile(r'^[0-9a-f]{32}$')
 MAX_COOKIES_BYTES = 100 * 1024
@@ -164,7 +164,7 @@ def media():
     except FetchError as e:
         return err(e.code, 422, e.site)
     return jsonify({
-        'video': f'{job_id}/{result["video"]}',
+        'video': f'{job_id}/{result["video"]}' if result['video'] else None,
         'frames': [f'{job_id}/{f}' for f in result['frames']],
     })
 

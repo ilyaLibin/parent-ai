@@ -26,7 +26,7 @@ export interface FetcherMetadata {
 }
 
 export interface FetcherMedia {
-  video: string;
+  video: string | null; // null when the video couldn't be made playable
   frames: string[];
 }
 
@@ -37,7 +37,7 @@ export interface SessionStatus {
   lastResult: { at: number; ok: boolean; error?: string } | null;
 }
 
-async function call<T>(method: string, path: string, body?: unknown, timeoutMs = 240_000): Promise<{ status: number; data: T }> {
+async function call<T>(method: string, path: string, body?: unknown, timeoutMs = 360_000): Promise<{ status: number; data: T }> {
   let res: Response;
   try {
     res = await fetch(`${FETCHER_URL}${path}`, {
@@ -77,7 +77,7 @@ export function checkMetadata(m: FetcherMetadata): FetcherMetadata {
 }
 
 export function checkMedia(jobId: string, m: FetcherMedia): FetcherMedia {
-  if (typeof m.video !== 'string' || !inJob(jobId, m.video, 'video.mp4')) throw new RecipeImportError('unavailable');
+  if (m.video !== null && (typeof m.video !== 'string' || !inJob(jobId, m.video, 'video.mp4'))) throw new RecipeImportError('unavailable');
   if (!Array.isArray(m.frames) || !m.frames.every((f) => typeof f === 'string' && inJob(jobId, f) && f.endsWith('.jpg'))) {
     throw new RecipeImportError('unavailable');
   }

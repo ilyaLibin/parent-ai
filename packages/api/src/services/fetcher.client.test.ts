@@ -17,3 +17,7 @@ test('media paths from the fetcher must stay inside the job', () => {
   assert.throws(() => checkMedia(JOB, { video: '../app/data/messages.db', frames: [] }), RecipeImportError);
   assert.throws(() => checkMedia(JOB, { video: `${JOB}/video.mp4`, frames: ['../../etc/passwd'] }), RecipeImportError);
 });
+
+test('media without a video (normalize failed) is accepted', () => {
+  assert.deepEqual(checkMedia(JOB, { video: null, frames: [`${JOB}/frame1.jpg`] }), { video: null, frames: [`${JOB}/frame1.jpg`] });
+});

@@ -16,4 +16,4 @@ RUN useradd --uid 10001 --create-home fetcher && mkdir -p /state /fetch_tmp && c
 USER fetcher
 
 EXPOSE 5070
-CMD ["gunicorn", "--bind", "0.0.0.0:5070", "--workers", "1", "--threads", "4", "--timeout", "240", "app:app"]
+CMD ["gunicorn", "--bind", "0.0.0.0:5070", "--workers", "1", "--threads", "4", "--timeout", "360", "app:app"]

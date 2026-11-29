@@ -147,3 +147,23 @@ def test_normalize_vp9_webm_becomes_h264(tmp_path):
     assert _probe(video, 'v:0', 'pix_fmt') == 'yuv420p'
     data = video.read_bytes()
     assert 0 < data.find(b'moov') < data.find(b'mdat')
+
+
+def test_normalize_failure_keeps_frames_and_drops_video(tmp_path, monkeypatch):
+    """If the video can't be made iPhone-playable, still return the frames, without a video."""
+    import subprocess
+    import fetch_core
+
+    def fake_ydl(url, site, opts, download):
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=4:size=160x120:rate=10',
+                        '-pix_fmt', 'yuv420p', str(tmp_path / 'video.mp4')], check=True)
+        return {'duration': 4}
+
+    def broken_normalize(path):
+        raise fetch_core.FetchError('unavailable', None, 'normalize failed')
+
+    monkeypatch.setattr(fetch_core, '_run_ydl', fake_ydl)
+    monkeypatch.setattr(fetch_core, 'normalize_video', broken_normalize)
+    result = fetch_core.fetch_media('https://www.instagram.com/reel/x/', 'instagram', None, str(tmp_path))
+    assert result == {'video': None, 'frames': ['frame1.jpg', 'frame2.jpg', 'frame3.jpg']}
+    assert not (tmp_path / 'video.mp4').exists()

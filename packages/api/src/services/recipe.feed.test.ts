@@ -72,3 +72,10 @@ test('long steps are split under 4000 chars', () => {
   for (const m of steps) assert.ok(m.length <= 4000);
   assert.ok(steps.join('\n').includes('60. '));
 });
+
+test('truncation never splits an emoji', () => {
+  const text = 'א'.repeat(60) + '🌶️🌶️🌶️';
+  const t = buildCookMessages(recipe({ ingredients: [{ ...recipe().ingredients[0], text }] }), [1]).checklist.keyboard[0][0].text;
+  assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(t), 'lone surrogate');
+  assert.ok([...t].length <= 64);
+});
