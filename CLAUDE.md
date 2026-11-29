@@ -99,6 +99,12 @@ packages/
 ├── tts/                 # Kokoro TTS service (Python/Flask)
 │   └── app.py           # POST /tts → WAV audio generation
 │
+├── mcp/                 # MCP server (stdio) so Claude Code can use parent-ai
+│   └── src/
+│       ├── index.ts     # Entry: McpServer over stdio (log to stderr only)
+│       ├── tools.ts     # MCP tools → api HTTP calls
+│       └── api-client.ts # fetch wrapper for API_URL
+│
 └── dashboard/           # Next.js admin dashboard
     └── src/app/
         ├── layout.tsx, sidebar.tsx   # Shell with sidebar navigation
@@ -155,6 +161,15 @@ Markdown documents stored in the `knowledge` DB table. Seeded from `packages/sha
 - **Free-text chat**: Every message is sent to the generic agent via `POST /agent/run` — full tool access (messages, images, knowledge, Telegram, TTS audio, calendar)
 - `/report` and `/today` execute tasks by name via `POST /task/:id/execute`
 - Calls api service via HTTP (no direct DB access)
+
+### MCP server (Claude Code + claude.ai connector)
+- MCP server in `packages/mcp`. Like the bot, it only talks to the api over HTTP (`API_URL`, default `http://localhost:3033`)
+- **stdio** (default): spawned by Claude Code on the Mac Mini
+- **`--http`** (the `mcp` Docker service): stateless Streamable HTTP on port 3034, POST-only at `/mcp/<MCP_SECRET>`. The secret path is the only auth, and the server refuses to start unless the secret is at least 32 chars. Published on `127.0.0.1:3034` only; the Mac Mini's `brain` cloudflared tunnel (`~/.cloudflared/config.yml`) routes `https://mcp.chia.so` to it, without Cloudflare Access. Used as a claude.ai custom connector at `https://mcp.chia.so/mcp/<MCP_SECRET>`
+- Tools: `ask_agent` (→ `POST /agent/run`, same as bot free-text chat), `list_groups`, `get_messages`, `get_status`, `list_knowledge`, `get_knowledge`, `save_knowledge`, `list_action_items`, `list_tasks`, `save_task`, `run_task`, `list_task_runs`, `get_task_run`
+- `ask_agent` passes a per-process `chatId` (`claude-code-<uuid>`), so calls share chat history, which the barber two-step confirm needs. `newConversation: true` starts a fresh one
+- No delete tools on purpose
+- Register: `claude mcp add parent-ai --scope user -- <repo>/node_modules/.bin/tsx <repo>/packages/mcp/src/index.ts` (add `-e API_URL=...` if the api isn't on localhost)
 
 ## API Endpoints
 

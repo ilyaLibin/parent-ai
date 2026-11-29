@@ -1,0 +1,252 @@
+import { randomUUID } from 'crypto';
+import { z } from 'zod';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { request, query } from './api-client.js';
+
+// Agent chat history is keyed by chatId, so ask_agent calls share context (needed for
+// two-step flows like barber booking). A new conversation just switches to a fresh id.
+let chatId = `claude-code-${randomUUID()}`;
+
+function json(data: unknown) {
+  return { content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }] };
+}
+
+function text(value: string) {
+  return { content: [{ type: 'text' as const, text: value }] };
+}
+
+interface AgentResult {
+  success: boolean;
+  runId?: number;
+  resultText?: string | null;
+  checklist?: { id: number; label: string; checked: boolean }[];
+  error?: string;
+}
+
+interface MessagesResult {
+  from: number;
+  to: number;
+  groups: { groupId: string; groupName: string; messageCount: number; messages: unknown[] }[];
+}
+
+function toMillis(iso: string | undefined): number | undefined {
+  if (!iso) return undefined;
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) throw new Error(`Invalid date: ${iso}`);
+  return ms;
+}
+
+export function registerTools(server: McpServer): void {
+  // --- Agent ---
+
+  server.registerTool(
+    'ask_agent',
+    {
+      title: 'Ask the parent-ai agent',
+      description:
+        'Send a free-text request to the parent-ai Gemini agent, exactly like messaging the Telegram bot. ' +
+        'The agent can read WhatsApp group messages, knowledge, action items, create calendar events and tasks, ' +
+        'and book/cancel barber appointments (two-step: it proposes, then needs a follow-up confirmation call). ' +
+        'Calls share conversation history until newConversation is set.',
+      inputSchema: {
+        prompt: z.string().describe('The request, in any language'),
+        newConversation: z.boolean().optional().describe('Start a fresh conversation instead of continuing the previous one'),
+      },
+    },
+    async ({ prompt, newConversation }) => {
+      if (newConversation) chatId = `claude-code-${randomUUID()}`;
+      const result = await request<AgentResult>('/agent/run', { method: 'POST', body: { prompt, chatId } });
+      if (!result.success) return { ...text(`Agent failed (run ${result.runId}): ${result.error}`), isError: true };
+
+      let answer = result.resultText || '(no text reply)';
+      if (result.checklist?.length) {
+        answer += '\n\nChecklist:\n' + result.checklist.map((i) => `- [${i.checked ? 'x' : ' '}] ${i.label}`).join('\n');
+      }
+      return text(`${answer}\n\n(run ${result.runId})`);
+    }
+  );
+
+  // --- WhatsApp ---
+
+  server.registerTool(
+    'list_groups',
+    {
+      title: 'List WhatsApp groups',
+      description: 'List known WhatsApp groups with their ids, tracking state and stored message counts.',
+      inputSchema: {
+        trackedOnly: z.boolean().optional().describe('Only groups being tracked'),
+      },
+    },
+    async ({ trackedOnly }) => json(await request(`/groups${query({ trackedOnly, excludeHidden: true })}`))
+  );
+
+  server.registerTool(
+    'get_messages',
+    {
+      title: 'Get WhatsApp messages',
+      description:
+        'Read stored WhatsApp group messages. Use either hours (look back from now) or from/to. ' +
+        'Groups with no messages in the window are omitted.',
+      inputSchema: {
+        hours: z.number().positive().optional().describe('Look back this many hours from now (default 24)'),
+        from: z.string().optional().describe('Window start, ISO date/time (requires to)'),
+        to: z.string().optional().describe('Window end, ISO date/time (requires from)'),
+        groupId: z.string().optional().describe('Only this group (id from list_groups)'),
+      },
+    },
+    async ({ hours, from, to, groupId }) => {
+      if (!!from !== !!to) return { ...text('from and to must be given together'), isError: true };
+      const result = await request<MessagesResult>(
+        `/messages${query({ hours, from: toMillis(from), to: toMillis(to) })}`
+      );
+      const groups = result.groups.filter((g) => g.messageCount > 0 && (!groupId || g.groupId === groupId));
+      return json({ from: new Date(result.from).toISOString(), to: new Date(result.to).toISOString(), groups });
+    }
+  );
+
+  server.registerTool(
+    'get_status',
+    {
+      title: 'WhatsApp listener status',
+      description: 'Connection gaps of the WhatsApp listener, group count and total stored messages.',
+      inputSchema: {
+        hours: z.number().positive().optional().describe('Window for connection gaps (default 24)'),
+      },
+    },
+    async ({ hours }) => json(await request(`/status${query({ hours })}`))
+  );
+
+  // --- Knowledge ---
+
+  server.registerTool(
+    'list_knowledge',
+    {
+      title: 'List knowledge entries',
+      description: 'List knowledge base entries (id and name only).',
+      inputSchema: {},
+    },
+    async () => json(await request('/knowledge'))
+  );
+
+  server.registerTool(
+    'get_knowledge',
+    {
+      title: 'Get knowledge entry',
+      description: 'Read a knowledge base entry including its markdown content.',
+      inputSchema: { id: z.number().int() },
+    },
+    async ({ id }) => json(await request(`/knowledge/${id}`))
+  );
+
+  server.registerTool(
+    'save_knowledge',
+    {
+      title: 'Create or update knowledge entry',
+      description: 'Create a knowledge entry, or update an existing one when id is given.',
+      inputSchema: {
+        id: z.number().int().optional().describe('Existing entry to update; omit to create'),
+        name: z.string().optional(),
+        content: z.string().optional().describe('Markdown content'),
+      },
+    },
+    async ({ id, name, content }) => {
+      if (id !== undefined) {
+        return json(await request(`/knowledge/${id}`, { method: 'PUT', body: { name, content } }));
+      }
+      if (!name || !content) return { ...text('name and content are required to create an entry'), isError: true };
+      return json(await request('/knowledge', { method: 'POST', body: { name, content } }));
+    }
+  );
+
+  // --- Action items ---
+
+  server.registerTool(
+    'list_action_items',
+    {
+      title: 'List action items',
+      description: 'List action items extracted from WhatsApp groups, optionally within a date range.',
+      inputSchema: {
+        from: z.string().optional().describe('Start date, YYYY-MM-DD'),
+        to: z.string().optional().describe('End date, YYYY-MM-DD'),
+      },
+    },
+    async ({ from, to }) => json(await request(`/action-items${query({ from, to })}`))
+  );
+
+  // --- Tasks ---
+
+  server.registerTool(
+    'list_tasks',
+    {
+      title: 'List scheduled tasks',
+      description: 'List scheduled agent tasks (cron jobs) with their schedules and prompts.',
+      inputSchema: {
+        enabledOnly: z.boolean().optional(),
+      },
+    },
+    async ({ enabledOnly }) => json(await request(`/cron-jobs${query({ enabled: enabledOnly })}`))
+  );
+
+  server.registerTool(
+    'save_task',
+    {
+      title: 'Create or update scheduled task',
+      description:
+        'Create a scheduled agent task, or update an existing one when id is given. ' +
+        'schedule is a 5-field cron expression; prompt is the agent instruction run on each fire.',
+      inputSchema: {
+        id: z.number().int().optional().describe('Existing task to update; omit to create'),
+        name: z.string().optional(),
+        schedule: z.string().optional().describe('Cron expression, e.g. "0 7 * * 0-4"'),
+        prompt: z.string().optional(),
+        enabled: z.boolean().optional(),
+      },
+    },
+    async ({ id, ...fields }) => {
+      if (id !== undefined) {
+        return json(await request(`/cron-jobs/${id}`, { method: 'PUT', body: fields }));
+      }
+      if (!fields.name || !fields.schedule || !fields.prompt) {
+        return { ...text('name, schedule and prompt are required to create a task'), isError: true };
+      }
+      return json(await request('/cron-jobs', { method: 'POST', body: fields }));
+    }
+  );
+
+  server.registerTool(
+    'run_task',
+    {
+      title: 'Run a task now',
+      description: 'Execute a scheduled agent task immediately. It runs with its full side effects (e.g. sending Telegram messages).',
+      inputSchema: { id: z.number().int() },
+    },
+    async ({ id }) => {
+      const result = await request<AgentResult>(`/task/${id}/execute`, { method: 'POST' });
+      if (!result.success) return { ...text(`Task failed (run ${result.runId}): ${result.error}`), isError: true };
+      return text(`${result.resultText || '(no text reply)'}\n\n(run ${result.runId})`);
+    }
+  );
+
+  server.registerTool(
+    'list_task_runs',
+    {
+      title: 'List task runs',
+      description: 'Recent agent runs (scheduled and ad-hoc), newest first.',
+      inputSchema: {
+        taskId: z.number().int().optional(),
+        limit: z.number().int().positive().max(200).optional().describe('Default 50'),
+      },
+    },
+    async ({ taskId, limit }) => json(await request(`/task-runs${query({ taskId, limit })}`))
+  );
+
+  server.registerTool(
+    'get_task_run',
+    {
+      title: 'Get task run',
+      description: 'Full detail of one agent run, including its tool-call steps and result.',
+      inputSchema: { id: z.number().int() },
+    },
+    async ({ id }) => json(await request(`/task-runs/${id}`))
+  );
+}
