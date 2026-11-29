@@ -48,6 +48,22 @@ services:
       - api
     restart: unless-stopped
 
+  # MCP server for claude.ai custom connectors. Bound to localhost only — the host's
+  # cloudflared tunnel publishes it as https://mcp.chia.so/mcp/<MCP_SECRET>.
+  mcp:
+    image: parent-ai-mcp:latest
+    build:
+      context: .
+      dockerfile: packages/mcp/Dockerfile
+    ports:
+      - "127.0.0.1:3034:3034"
+    environment:
+      - API_URL=http://api:3033
+      - MCP_SECRET=${MCP_SECRET}
+    depends_on:
+      - api
+    restart: unless-stopped
+
   tts:
     image: parent-ai-tts:latest
     build:
