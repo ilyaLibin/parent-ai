@@ -148,6 +148,8 @@ A single generic agent executes any task defined with a prompt in the dashboard 
 
 **Instagram re-login** (fetcher `ig_login.py`, api `services/instagram.relogin.ts`, bot `features/ig-login.ts` + `ig-relogin.ts`): Settings → Instagram takes the burner account's username + password (stored only in the fetcher, `fetcher_state/instagram-login.json`, mode 600). The fetcher logs in on Instagram's real web login page with headless Chromium (Playwright for Python) and writes the browser's cookies to `instagram.txt`. When an import fails with `login_required` on Instagram, the api starts an automatic login (at most one per 30 min; none after `bad_password`/`checkpoint`/`unknown` until a manual login from Settings) and answers `relogin_started`; the bot polls the login state, says "אינסטגרם שלח קוד ב-SMS" when Instagram asks for a code, treats a 6–8-digit message as that code only while a code is awaited (deletes it from the chat), and on success re-imports the waiting reels. Codes wait up to 10 min, 3 tries. Failures save `instagram-login.png` (shown in Settings). Instagram's form field names change over time — selectors live only in `PlaywrightDriver`. Facebook still uses cookies.txt.
 
+**Waiting reels** (`services/recipe.pending.ts`, shared `recipe_pending` table, bot `features/pending.ts` + `pending-runner.ts`): an import that fails with `login_required` / `checkpoint` / `relogin_started` is kept in `recipe_pending` (url, force, chat) and answered with `pending: true`; any other outcome for that url removes it. The fetcher's `GET /sessions` reports `savedAt` (mtime of the cookies file), so a cookie paste and an automatic login both count as the login coming back. `GET /recipes/pending?ready=1` lists reels whose site's cookies were saved after their last try; the bot checks every 60 s (and right after a successful re-login) and re-imports them with the normal card. A reel that fails again waits for the next new cookies — no retry loop. Settings shows how many reels wait.
+
 **Recipe feed** (dashboard `app/feed/`, api `services/recipe.feed.ts` + routes in `recipe.routes.ts`, bot `features/feed.ts`): a full-screen swipe feed opened as a Telegram Mini App — `/recipes` and the chat menu button open `FEED_URL` (the dashboard's public https `/feed`, behind the same Cloudflare Access login as the rest of the dashboard — "B1"; the documented upgrade "B2" is an Access Bypass rule for only the feed paths plus Telegram `initData` HMAC verification). Every import now keeps the reel video (`data/recipes/<id>/video.mp4`, `recipes.has_video`); the fetcher normalizes it to H.264/AAC with `+faststart` so it plays on iPhone. `GET /recipes/feed?tag=&seed=` (seeded shuffle), `GET /recipes/:id/video` (Range, 206/416 — required by iOS), `POST /recipes/:id/cook` sends the ingredients as a `ci:<id>` checklist (the bot's existing checklist buttons) plus the steps, plain text, to `TELEGRAM_CHAT_ID`. One shared `<video>` moves between cards so iOS keeps sound on after the first tap; a drawn (SVG) mute button; tap = sound, hold = pause, the book button = recipe sheet. Top bar: the current recipe's tags with counts (tap to filter, tap again to clear) and a side menu with all tags. No emoji in the feed UI. Older recipes without video show their images as a slideshow until re-imported with "עדכן".
 
 **Ad-hoc agent** (`POST /agent/run`): Takes `{ prompt?, image?, audio? }`. Used by the Telegram bot for free-text chat, photos, and voice messages — every message goes through the full agent with all tools. Both `image` and `audio` (base64 + mediaType) are passed directly to Gemini as `inlineData` parts alongside the prompt/caption — Gemini transcribes/understands audio natively, no separate STT step.
@@ -192,7 +194,7 @@ Markdown documents stored in the `knowledge` DB table. Seeded from `packages/sha
 | POST | /knowledge | Create knowledge entry |
 | PUT | /knowledge/:id | Update knowledge entry |
 | DELETE | /knowledge/:id | Delete knowledge entry |
-| POST | /recipes/import | Import a reel link as a recipe (body: `{ url, force? }`) |
+| POST | /recipes/import | Import a reel link as a recipe (body: `{ url, force?, chatId? }`) |
 | GET | /recipes | Search recipes (?q=, repeatable ?tag=, ?limit=) |
 | GET | /recipes/tags | Tags with counts |
 | GET | /recipes/:id | Full recipe |
@@ -201,6 +203,7 @@ Markdown documents stored in the `knowledge` DB table. Seeded from `packages/sha
 | GET | /recipes/feed | Swipe feed items (?tag=, ?seed=) |
 | GET | /recipes/:id/video | Stored reel video (Range requests) |
 | POST | /recipes/:id/cook | Send ingredients checklist + steps to Telegram |
+| GET | /recipes/pending | Reels waiting for a renewed login (?ready=1 → only those to retry now) |
 | GET/PUT/DELETE | /recipes/sessions[/:site] | Instagram/Facebook cookie status / upload / remove (proxied to fetcher) |
 | PUT | /recipes/sessions/instagram/credentials | Save burner username + password and log in (fetcher only keeps them) |
 | POST | /recipes/sessions/instagram/login | Log in again with the saved credentials |
@@ -217,6 +220,7 @@ Markdown documents stored in the `knowledge` DB table. Seeded from `packages/sha
 - `task_runs` — Agent execution history (steps_json, token_usage, success/error)
 - `action_items` — Extracted action items from messages
 - `recipes`, `recipe_tags`, `recipes_fts` — Recipes imported from reels (FTS5 over title, summary, ingredient names, tags)
+- `recipe_pending` — Reel imports waiting for a renewed burner login
 - `_meta` — Internal flags (seed tracking)
 
 ## Environment Variables

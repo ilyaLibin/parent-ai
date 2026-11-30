@@ -233,10 +233,12 @@ function InstagramLogin({ status, onChange }: { status: SessionStatus | undefine
   );
 }
 
-function SiteCard({ site, status, unreachable, onChange }: {
+function SiteCard({ site, status, unreachable, waiting, onChange }: {
   site: (typeof SITES)[number];
   status: SessionStatus | undefined;
   unreachable: boolean;
+  /** Reels that failed on a dead login and are retried once it is renewed. */
+  waiting: number;
   onChange: (s: SessionStatus) => void;
 }) {
   const [text, setText] = useState('');
@@ -297,6 +299,12 @@ function SiteCard({ site, status, unreachable, onChange }: {
       {status?.lastResult && (
         <div className="text-xs text-fg-muted">
           Last import: {formatDate(status.lastResult.at)} — {status.lastResult.ok ? 'ok' : status.lastResult.error}
+        </div>
+      )}
+
+      {waiting > 0 && (
+        <div className="text-xs text-yellow-400">
+          {waiting === 1 ? '1 reel is' : `${waiting} reels are`} waiting — saved automatically once the login works again.
         </div>
       )}
 
@@ -430,8 +438,17 @@ function SiteCard({ site, status, unreachable, onChange }: {
 export function ReelSessions() {
   const [sessions, setSessions] = useState<Partial<Record<Site, SessionStatus>>>({});
   const [unreachable, setUnreachable] = useState(false);
+  const [waiting, setWaiting] = useState<Partial<Record<Site, number>>>({});
 
   useEffect(() => {
+    fetch('/api/recipes/pending')
+      .then((res) => (res.ok ? res.json() : { pending: [] }))
+      .then((data: { pending: { site: Site }[] }) => {
+        const counts: Partial<Record<Site, number>> = {};
+        for (const p of data.pending) counts[p.site] = (counts[p.site] ?? 0) + 1;
+        setWaiting(counts);
+      })
+      .catch(() => undefined);
     fetch('/api/recipes/sessions')
       .then(async (res) => {
         if (!res.ok) throw new Error();
@@ -454,6 +471,7 @@ export function ReelSessions() {
             site={site}
             status={sessions[site.id]}
             unreachable={unreachable}
+            waiting={waiting[site.id] ?? 0}
             onChange={(s) => {
               setUnreachable(false);
               setSessions((prev) => ({ ...prev, [site.id]: s }));
