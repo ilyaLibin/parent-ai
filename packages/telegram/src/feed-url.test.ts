@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { feedUrl } from './feed-url.js';
+import { feedUrl, settingsUrl } from './feed-url.js';
 
 function withEnv(value: string | undefined, fn: () => void) {
   const old = process.env.FEED_URL;
@@ -16,3 +16,6 @@ test('https FEED_URL is used', () => withEnv('https://x.y/feed', () => assert.eq
 test('http FEED_URL is rejected (Telegram needs https)', () => withEnv('http://x', () => assert.equal(feedUrl(), null)));
 test('missing FEED_URL', () => withEnv(undefined, () => assert.equal(feedUrl(), null)));
 test('garbage FEED_URL', () => withEnv('not a url', () => assert.equal(feedUrl(), null)));
+
+test('settingsUrl uses the FEED_URL origin', () => withEnv('https://brain.x/feed', () => assert.equal(settingsUrl(), 'https://brain.x/settings')));
+test('settingsUrl needs https', () => withEnv('http://brain.x/feed', () => assert.equal(settingsUrl(), null)));

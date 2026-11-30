@@ -139,3 +139,36 @@ export async function getRecipeImage(id: number, file: string): Promise<Uint8Arr
     return null;
   }
 }
+
+// --- Instagram re-login ---
+
+export interface IgLoginView {
+  state: 'idle' | 'running' | 'needs_code' | 'ok' | 'failed';
+  error?: string;
+  attempt?: number;
+}
+
+export async function getIgLogin(): Promise<IgLoginView | null> {
+  try {
+    const res = await fetch(`${API_BASE}/recipes/sessions`, { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { instagram?: { login?: IgLoginView } };
+    return data.instagram?.login ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function submitIgCode(code: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/recipes/sessions/instagram/login/code`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}

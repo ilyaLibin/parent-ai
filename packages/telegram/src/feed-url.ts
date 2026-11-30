@@ -9,3 +9,9 @@ export function feedUrl(): string | null {
     return null;
   }
 }
+
+// Dashboard Settings on the same host as the feed (for "log in again" links).
+export function settingsUrl(): string | null {
+  const feed = feedUrl();
+  return feed ? `${new URL(feed).origin}/settings` : null;
+}

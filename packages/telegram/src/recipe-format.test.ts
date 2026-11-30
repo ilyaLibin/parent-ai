@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { extractReelUrl, formatRecipeCard, errorMessage, type RecipeCardInput } from './recipe-format.js';
+import { extractReelUrl, formatRecipeCard, errorMessage, reloginFailedMessage, type RecipeCardInput } from './recipe-format.js';
 
 test('first reel link wins, extra text ignored', () => {
   assert.deepEqual(
@@ -67,4 +67,10 @@ test('error messages are Hebrew and point to Settings', () => {
 test('checkpoint error points to Settings without asking for cookies', () => {
   const m = errorMessage('checkpoint', 'instagram');
   assert.ok(m.includes('אינסטגרם') && m.includes('Settings') && !m.includes('cookies'));
+});
+
+test('relogin failure messages are Hebrew per reason', () => {
+  assert.ok(reloginFailedMessage('bad_password').includes('סיסמה'));
+  assert.ok(reloginFailedMessage('code_timeout').includes('קוד'));
+  assert.ok(reloginFailedMessage('whatever').includes('Settings'));
 });

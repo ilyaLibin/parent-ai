@@ -5,6 +5,7 @@ import { chatFeature } from './features/chat.js';
 import { checklistFeature } from './features/checklist.js';
 import { recipeFeature } from './features/recipe.js';
 import { feedFeature } from './features/feed.js';
+import { igLoginFeature } from './features/ig-login.js';
 import { feedUrl } from './feed-url.js';
 
 const token = process.env.TELEGRAM_BOT_TOKEN;
@@ -19,7 +20,8 @@ bot.use(summaryFeature);
 bot.use(statusFeature);
 bot.use(checklistFeature);
 
-// Reel links → recipe import (must run before the free-text chat feature)
+// Instagram login codes, then reel links → recipe import (both before the free-text chat feature)
+bot.use(igLoginFeature);
 bot.use(recipeFeature);
 bot.use(feedFeature);
 

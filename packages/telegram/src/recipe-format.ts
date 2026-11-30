@@ -86,3 +86,25 @@ export function errorMessage(code: string, site?: string): string {
       return 'משהו השתבש בשמירת המתכון';
   }
 }
+
+// Instagram re-login (the fetcher logs the burner account in again by itself).
+export const RELOGIN_STARTED = 'אינסטגרם התנתק — מתחבר מחדש…';
+export const ASK_CODE = 'אינסטגרם שלח קוד ב-SMS — שלח לי אותו כאן';
+export const WRONG_CODE = 'הקוד שגוי — שלח שוב';
+export const CODE_RECEIVED = 'בודק את הקוד…';
+export const RELOGIN_OK = 'התחברתי מחדש לאינסטגרם';
+
+export function reloginFailedMessage(error: string | undefined): string {
+  switch (error) {
+    case 'bad_password':
+      return 'אינסטגרם אומר שהסיסמה שגויה — עדכן אותה ב-Settings';
+    case 'checkpoint':
+      return 'אינסטגרם מבקש אימות חשבון — בדוק ב-Settings';
+    case 'code_timeout':
+      return 'לא קיבלתי קוד תוך 10 דקות — שלח את הרילס שוב כדי לנסות שוב';
+    case 'code_wrong':
+      return 'הקוד היה שגוי 3 פעמים — שלח את הרילס שוב כדי לנסות שוב';
+    default:
+      return 'ההתחברות לאינסטגרם לא הצליחה — מה שאינסטגרם הציג נמצא ב-Settings';
+  }
+}
