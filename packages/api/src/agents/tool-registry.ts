@@ -24,6 +24,7 @@ import { sendTelegram, sendTelegramAudio } from '../services/telegram.service.js
 import { createCalendarEvent as createGCalEvent, listEvents as listGCalEvents } from '../services/google-calendar.service.js';
 import { createTask as createGTask, listTasks as listGTasks, getTask as getGTask } from '../services/google-tasks.service.js';
 import { kavanuToolDefinitions, kavanuToolImplementations, type ToolContext } from './kavanu.tools.js';
+import { googleToolDefinitions, googleToolImplementations } from './google.tools.js';
 import { harelToolDefinitions, harelToolImplementations } from './harel.tools.js';
 import { recipeToolDefinitions, recipeToolImplementations } from './recipe.tools.js';
 
@@ -294,7 +295,7 @@ export const toolDefinitions: FunctionDeclaration[] = [
   {
     name: 'getCalendarEvents',
     description:
-      'List events from the family Google Calendar within a date range. Use this to answer questions like "what do I have today", "what\'s happening this week", or "when is the next birthday". Recurring events (e.g. yearly birthdays) are automatically expanded into their individual occurrences within the range.',
+      'List events from the family Google Calendar within a date range (with ids for updateCalendarEvent / deleteCalendarEvent; repeating events come back as occurrences with recurring: true). Use this to answer questions like "what do I have today", "what\'s happening this week", or "when is the next birthday". Recurring events (e.g. yearly birthdays) are automatically expanded into their individual occurrences within the range.',
     parametersJsonSchema: {
       type: 'object' as const,
       properties: {
@@ -369,19 +370,27 @@ export const toolDefinitions: FunctionDeclaration[] = [
           type: 'string',
           description: 'Optional due date in YYYY-MM-DD format (Google Tasks only supports a due date, not a due time).',
         },
+        taskListId: {
+          type: 'string',
+          description: 'Optional Google Tasks list id (from listTaskLists). Omit for the default list.',
+        },
       },
       required: ['title'],
     },
   },
   {
     name: 'listTasks',
-    description: "List existing to-do entries on the family's Google Tasks list. Use this before creating a task to avoid duplicates.",
+    description: "List existing to-do entries on the family's Google Tasks list (with ids for updateTask / deleteTask). Use this before creating a task to avoid duplicates.",
     parametersJsonSchema: {
       type: 'object' as const,
       properties: {
         showCompleted: {
           type: 'boolean',
           description: 'Whether to include already-completed tasks. Defaults to false.',
+        },
+        taskListId: {
+          type: 'string',
+          description: 'Optional Google Tasks list id (from listTaskLists). Omit for the default list.',
         },
       },
       required: [],
@@ -412,6 +421,7 @@ export const toolDefinitions: FunctionDeclaration[] = [
     },
   },
   ...kavanuToolDefinitions,
+  ...googleToolDefinitions,
   ...harelToolDefinitions,
   ...recipeToolDefinitions,
 ];
@@ -635,6 +645,7 @@ const toolImplementations: Record<string, (args: Record<string, unknown>, ctx: T
         title: args.title as string,
         notes: args.notes as string | undefined,
         due: args.due as string | undefined,
+        taskListId: args.taskListId as string | undefined,
       });
       return { success: true, taskId: result.taskId, title: result.title };
     } catch (err) {
@@ -644,7 +655,10 @@ const toolImplementations: Record<string, (args: Record<string, unknown>, ctx: T
 
   async listTasks(args) {
     try {
-      const items = await listGTasks({ showCompleted: args.showCompleted as boolean | undefined });
+      const items = await listGTasks({
+        showCompleted: args.showCompleted as boolean | undefined,
+        taskListId: args.taskListId as string | undefined,
+      });
       return { count: items.length, items };
     } catch (err) {
       return { success: false, error: `Failed to list tasks: ${err instanceof Error ? err.message : String(err)}` };
@@ -695,6 +709,7 @@ const toolImplementations: Record<string, (args: Record<string, unknown>, ctx: T
   },
 
   ...kavanuToolImplementations,
+  ...googleToolImplementations,
   ...harelToolImplementations,
   ...recipeToolImplementations,
 };
