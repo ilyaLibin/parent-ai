@@ -235,8 +235,7 @@ class LoginManager:
                 if attempt > MAX_CODE_TRIES:
                     self._fail(None, 'code_wrong')
                     return
-                if attempt > 1:
-                    self._screenshot(driver)  # what Instagram said about the last code
+                self._screenshot(driver)  # what Instagram asked for / said about the last code
                 self._set('needs_code', attempt=attempt, **({'error': 'code_wrong'} if attempt > 1 else {}))
                 try:
                     code = self._codes.get(timeout=self._code_timeout)

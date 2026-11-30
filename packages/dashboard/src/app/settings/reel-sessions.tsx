@@ -152,7 +152,7 @@ function InstagramLogin({ status, onChange }: { status: SessionStatus | undefine
       {login?.state === 'needs_code' && (
         <form onSubmit={submitCode} className="space-y-2">
           <p className="text-sm">
-            {login.error === 'code_wrong' ? 'Wrong code, try again.' : 'Instagram sent a code to your phone.'}
+            {login.error === 'code_wrong' ? 'Wrong code, try again.' : 'Instagram asked for a code — see where it sent it below.'}
             {' '}You can also send it to the Telegram bot.
           </p>
           <div className="flex gap-2">
@@ -168,6 +168,14 @@ function InstagramLogin({ status, onChange }: { status: SessionStatus | undefine
               Confirm
             </button>
           </div>
+          {login.hasScreenshot && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={`/api/recipes/sessions/instagram/login/screenshot?t=${login.at ?? 0}`}
+              alt="What Instagram is asking for"
+              className="w-full rounded-lg border border-border"
+            />
+          )}
         </form>
       )}
 

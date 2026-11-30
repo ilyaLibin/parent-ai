@@ -255,8 +255,7 @@ def test_classify_loading_challenge_page_waits():
 def test_wrong_code_saves_screenshot(tmp_path):
     m, _, _ = make(tmp_path, ['code', 'code', 'logged_in'])
     m.save_credentials('burner', 'secret')
-    wait_state(m, 'needs_code')
-    assert not m.status()['login']['hasScreenshot']
+    assert wait_state(m, 'needs_code')['hasScreenshot']  # shows what Instagram asked for
     m.submit_code('111111')
     end = time.time() + 3
     while m.status()['login'].get('attempt') != 2 and time.time() < end:
