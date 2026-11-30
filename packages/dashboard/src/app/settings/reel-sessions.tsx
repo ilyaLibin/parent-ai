@@ -131,7 +131,7 @@ function InstagramLogin({ status, onChange }: { status: SessionStatus | undefine
     <div className="space-y-3">
       {status?.hasPassword && !active && (
         <div className="flex items-center gap-3 flex-wrap">
-          <span className="text-sm">Logged in as <strong>@{status.username}</strong></span>
+          <span className="text-sm">Saved login: <strong>@{status.username}</strong></span>
           <button
             onClick={() => send('/api/recipes/sessions/instagram/login', 'POST')}
             disabled={busy}

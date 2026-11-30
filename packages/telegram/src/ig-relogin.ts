@@ -41,6 +41,10 @@ export class RetryQueue {
     return out;
   }
 
+  get size(): number {
+    return this.items.size;
+  }
+
   peekChats(): number[] {
     return [...new Set([...this.items.values()].map((i) => i.chatId))];
   }
@@ -56,4 +60,84 @@ export function nextAction(prev: LoginView | null, cur: LoginView): LoginAction 
     return cur.error === 'code_wrong' ? 'wrong_code' : 'ask_code';
   }
   return 'none';
+}
+
+/** Codes are only taken from the owner's chat (TELEGRAM_CHAT_ID). */
+export function isOwnerChat(chatId: number, ownerChatId: string | undefined): boolean {
+  return !!ownerChatId && Number(ownerChatId) === chatId;
+}
+
+export interface WatcherDeps {
+  getLogin: () => Promise<LoginView | null>;
+  /** key: ask_code | wrong_code | success | failed:<error> */
+  send: (chatId: number, key: string) => Promise<void>;
+  retry: (item: RetryItem) => Promise<void>;
+  sleep: () => Promise<void>;
+  /** Backstop only; the watch normally ends when the fetcher's login ends. */
+  maxPolls: number;
+}
+
+/**
+ * Follows one fetcher login to its end, tells the waiting chats what is happening,
+ * and retries their reels on success. Reels added while it runs join the same watch.
+ */
+export class ReloginWatcher {
+  private queue = new RetryQueue();
+  private current: Promise<void> | null = null;
+
+  constructor(private deps: WatcherDeps) {}
+
+  add(chatId: number, url: string, force: boolean): Promise<void> {
+    this.queue.add(chatId, url, force);
+    if (!this.current) this.current = this.loop();
+    return Promise.resolve();
+  }
+
+  async idle(): Promise<void> {
+    while (this.current) await this.current;
+  }
+
+  private async loop(): Promise<void> {
+    try {
+      do {
+        await this.run();
+      } while (this.queue.size > 0); // a reel queued after this login ended belongs to a new one
+    } catch (err) {
+      console.error('[bot] relogin watcher failed:', err);
+      this.queue.drain();
+    } finally {
+      this.current = null;
+    }
+  }
+
+  private async tell(key: string): Promise<void> {
+    await Promise.all(this.queue.peekChats().map((c) => this.deps.send(c, key).catch(() => undefined)));
+  }
+
+  private async run(): Promise<void> {
+    let prev: LoginView | null = null;
+    for (let n = 0; n < this.deps.maxPolls; n++) {
+      await this.deps.sleep();
+      const cur = await this.deps.getLogin();
+      if (!cur) continue;
+      const restarted = cur.state === 'idle' && (prev?.state === 'running' || prev?.state === 'needs_code');
+      const action = restarted ? 'failed' : nextAction(prev, cur);
+      prev = cur;
+      if (action === 'ask_code' || action === 'wrong_code') {
+        await this.tell(action);
+      } else if (action === 'success') {
+        await this.tell('success');
+        while (this.queue.size > 0) {
+          for (const item of this.queue.drain()) await this.deps.retry(item).catch(() => undefined);
+        }
+        return;
+      } else if (action === 'failed') {
+        await this.tell(`failed:${restarted ? 'restarted' : cur.error ?? 'unknown'}`);
+        this.queue.drain();
+        return;
+      }
+    }
+    await this.tell('failed:code_timeout');
+    this.queue.drain();
+  }
 }

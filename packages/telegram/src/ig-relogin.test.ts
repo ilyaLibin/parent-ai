@@ -42,3 +42,64 @@ test('nextAction', () => {
   assert.equal(nextAction({ state: 'ok' }, { state: 'ok' }), 'none');
   assert.equal(nextAction(null, { state: 'running' }), 'none');
 });
+
+import { ReloginWatcher, isOwnerChat } from './ig-relogin.js';
+
+function harness(states: (LoginViewLike | null)[]) {
+  const sent: string[] = [];
+  const retried: string[] = [];
+  let i = 0;
+  const w = new ReloginWatcher({
+    getLogin: async () => states[Math.min(i++, states.length - 1)],
+    send: async (_chat, text) => { sent.push(text); },
+    retry: async (item) => { retried.push(item.url); },
+    sleep: async () => {},
+    maxPolls: 50,
+  });
+  return { w, sent, retried };
+}
+type LoginViewLike = { state: 'idle' | 'running' | 'needs_code' | 'ok' | 'failed'; error?: string; attempt?: number };
+
+test('watcher keeps waiting past a long code wait and retries on success', async () => {
+  const states: LoginViewLike[] = [{ state: 'running' }];
+  for (let k = 0; k < 30; k++) states.push({ state: 'needs_code', attempt: 1 });
+  states.push({ state: 'ok' });
+  const { w, sent, retried } = harness(states);
+  await w.add(1, 'https://www.instagram.com/reel/A/', false);
+  await w.idle();
+  assert.deepEqual(sent, ['ask_code', 'success']);
+  assert.deepEqual(retried, ['https://www.instagram.com/reel/A/']);
+});
+
+test('watcher treats idle after needs_code as a restart failure', async () => {
+  const { w, sent, retried } = harness([{ state: 'needs_code', attempt: 1 }, { state: 'idle' }]);
+  await w.add(1, 'u1', false);
+  await w.idle();
+  assert.deepEqual(sent, ['ask_code', 'failed:restarted']);
+  assert.deepEqual(retried, []);
+});
+
+test('reel queued while success retries run is retried too', async () => {
+  const sent: string[] = [];
+  const retried: string[] = [];
+  let w!: ReloginWatcher;
+  w = new ReloginWatcher({
+    getLogin: async () => ({ state: 'ok' }),
+    send: async (_c, t) => { sent.push(t); },
+    retry: async (item) => {
+      retried.push(item.url);
+      if (item.url === 'u1') await w.add(1, 'u2', false);
+    },
+    sleep: async () => {},
+    maxPolls: 50,
+  });
+  await w.add(1, 'u1', false);
+  await w.idle();
+  assert.deepEqual(retried, ['u1', 'u2']);
+});
+
+test('isOwnerChat', () => {
+  assert.equal(isOwnerChat(42, '42'), true);
+  assert.equal(isOwnerChat(7, '42'), false);
+  assert.equal(isOwnerChat(7, undefined), false);
+});
