@@ -105,3 +105,18 @@ test('listRecipesForFeed returns full recipes, AND-matching tags, beyond the sea
   assert.ok(all.every((r) => ids.includes(r.id) && Array.isArray(r.ingredients)));
   assert.deepEqual(listRecipesForFeed({ tags: ['פיד', 'אין-כזה'] }), []);
 });
+
+test('pending imports: upsert keeps force, records tries, removes', async () => {
+  const { savePendingImport, listPendingImports, removePendingImport } = await import('./recipes.js');
+  savePendingImport({ url: 'https://www.instagram.com/reel/P1/', force: true, chatId: 42, site: 'instagram', error: 'login_required', now: 1000 });
+  savePendingImport({ url: 'https://www.instagram.com/reel/P1/', force: false, chatId: 42, site: 'instagram', error: 'checkpoint', now: 2000 });
+  savePendingImport({ url: 'https://www.facebook.com/reel/F1', force: false, chatId: null, site: 'facebook', error: 'login_required', now: 3000 });
+  const rows = listPendingImports();
+  assert.equal(rows.length, 2);
+  const p1 = rows.find((r) => r.url.endsWith('P1/'))!;
+  assert.deepEqual(p1, { url: 'https://www.instagram.com/reel/P1/', force: true, chatId: 42, site: 'instagram', error: 'checkpoint', createdAt: 1000, triedAt: 2000 });
+  assert.equal(rows.find((r) => r.site === 'facebook')!.chatId, null);
+  assert.equal(removePendingImport('https://www.instagram.com/reel/P1/'), true);
+  assert.equal(removePendingImport('https://www.instagram.com/reel/P1/'), false);
+  assert.equal(listPendingImports().length, 1);
+});

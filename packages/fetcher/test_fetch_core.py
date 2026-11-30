@@ -58,13 +58,14 @@ def test_validate_cookies_facebook_needs_c_user_and_xs():
 
 
 def test_session_status_reads_account_and_expiry():
-    s = session_status('instagram', IG, None)
-    assert s == {'connected': True, 'accountId': '4242', 'expiresAt': FUTURE, 'lastResult': None}
+    s = session_status('instagram', IG, None, saved_at=1700000000)
+    assert s == {'connected': True, 'accountId': '4242', 'expiresAt': FUTURE, 'lastResult': None, 'savedAt': 1700000000}
 
 
 def test_session_status_without_file():
     last = {'at': 1, 'ok': False, 'error': 'login_required'}
-    assert session_status('facebook', None, last) == {'connected': False, 'accountId': None, 'expiresAt': None, 'lastResult': last}
+    assert session_status('facebook', None, last) == {'connected': False, 'accountId': None, 'expiresAt': None, 'lastResult': last,
+                                                      'savedAt': None}
 
 
 def test_classify_error():

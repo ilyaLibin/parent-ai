@@ -235,6 +235,16 @@ db.exec(`
     PRIMARY KEY (recipe_id, tag)
   );
   CREATE INDEX IF NOT EXISTS idx_recipe_tags_tag ON recipe_tags(tag);
+  -- Reel imports that failed on a dead burner login; retried once the cookies are renewed.
+  CREATE TABLE IF NOT EXISTS recipe_pending (
+    url TEXT PRIMARY KEY,
+    force INTEGER NOT NULL DEFAULT 0,
+    chat_id INTEGER,
+    site TEXT NOT NULL,
+    error TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    tried_at INTEGER NOT NULL
+  );
   CREATE UNIQUE INDEX IF NOT EXISTS idx_recipes_source_id ON recipes(source, source_id);
   -- rowid = recipes.id; maintained in recipes.ts on insert/update/delete.
   CREATE VIRTUAL TABLE IF NOT EXISTS recipes_fts USING fts5(

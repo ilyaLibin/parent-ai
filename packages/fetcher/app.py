@@ -204,7 +204,11 @@ ig_login = LoginManager(STATE_DIR, PlaywrightDriver, on_cookies=lambda text: wri
 
 
 def site_status(site):
-    status = session_status(site, read_cookies(site), read_status().get(site))
+    try:
+        saved_at = int(os.path.getmtime(cookie_path(site)))
+    except OSError:
+        saved_at = None
+    status = session_status(site, read_cookies(site), read_status().get(site), saved_at)
     if site == 'instagram':
         status.update(ig_login.status())
     return status

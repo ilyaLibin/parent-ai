@@ -220,3 +220,41 @@ export function listRecipesForFeed(opts: { tags?: string[]; limit?: number } = {
   `).all(...tags, opts.limit ?? 500) as RecipeRow[];
   return rows.map(fromRow);
 }
+
+// --- pending imports: reels that failed because the burner login was dead ---
+
+export interface PendingImport {
+  url: string;
+  force: boolean;
+  chatId: number | null;
+  site: string;
+  error: string;
+  /** ms since epoch */
+  createdAt: number;
+  /** ms since epoch — the last import attempt */
+  triedAt: number;
+}
+
+export function savePendingImport(p: { url: string; force: boolean; chatId: number | null; site: string; error: string; now?: number }): void {
+  const now = p.now ?? Date.now();
+  db.prepare(`
+    INSERT INTO recipe_pending (url, force, chat_id, site, error, created_at, tried_at)
+    VALUES (@url, @force, @chatId, @site, @error, @now, @now)
+    ON CONFLICT(url) DO UPDATE SET
+      force = MAX(force, excluded.force), chat_id = COALESCE(excluded.chat_id, chat_id),
+      site = excluded.site, error = excluded.error, tried_at = excluded.tried_at
+  `).run({ url: p.url, force: p.force ? 1 : 0, chatId: p.chatId, site: p.site, error: p.error, now });
+}
+
+export function removePendingImport(url: string): boolean {
+  return db.prepare('DELETE FROM recipe_pending WHERE url = ?').run(url).changes > 0;
+}
+
+export function listPendingImports(): PendingImport[] {
+  const rows = db.prepare('SELECT * FROM recipe_pending ORDER BY created_at').all() as {
+    url: string; force: number; chat_id: number | null; site: string; error: string; created_at: number; tried_at: number;
+  }[];
+  return rows.map((r) => ({
+    url: r.url, force: !!r.force, chatId: r.chat_id, site: r.site, error: r.error, createdAt: r.created_at, triedAt: r.tried_at,
+  }));
+}

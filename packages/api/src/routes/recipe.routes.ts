@@ -3,7 +3,7 @@ import { createReadStream, existsSync, readFileSync, rmSync, statSync } from 'no
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { randomUUID } from 'node:crypto';
-import { getRecipe, searchRecipes, listRecipeTags, deleteRecipe, listRecipesForFeed, createChecklistItem, deleteChecklistItems } from '@parent-ai/shared';
+import { listPendingImports, getRecipe, searchRecipes, listRecipeTags, deleteRecipe, listRecipesForFeed, createChecklistItem, deleteChecklistItems } from '@parent-ai/shared';
 import { parseRange, seededShuffle, feedItems, buildCookMessages, MAX_CHECKLIST_BUTTONS } from '../services/recipe.feed.js';
 import { sendTelegramPlain, sendTelegramWithKeyboard } from '../services/telegram.service.js';
 import { importRecipe, recipeDir, RecipeImportError } from '../services/recipe.service.js';
@@ -11,6 +11,7 @@ import {
   fetcherSessions, fetcherPutSession, fetcherDeleteSession, fetcherIgCredentials, fetcherIgLogin, fetcherIgCode, fetcherIgScreenshot,
 } from '../services/fetcher.client.js';
 import { autoRelogin } from '../services/instagram.relogin.js';
+import { trackPending, withReadiness } from '../services/recipe.pending.js';
 
 const recipes = new Hono();
 
@@ -19,19 +20,41 @@ const MAX_COOKIES_BYTES = 100 * 1024;
 const IMAGE_RE = /^[a-z0-9-]+\.jpg$/;
 
 recipes.post('/recipes/import', async (c) => {
-  const body = await c.req.json<{ url?: unknown; force?: unknown }>().catch(() => ({} as { url?: unknown; force?: unknown }));
+  const body = await c.req.json<{ url?: unknown; force?: unknown; chatId?: unknown }>().catch(() => ({} as Record<string, unknown>));
   if (typeof body.url !== 'string' || !body.url.trim()) return c.json({ error: 'bad_request' }, 400);
+  const url = body.url;
+  const force = body.force === true;
+  const chatId = typeof body.chatId === 'number' && Number.isSafeInteger(body.chatId) ? body.chatId : null;
   try {
-    return c.json(await importRecipe(body.url, { force: body.force === true }));
+    const result = await importRecipe(url, { force });
+    trackPending({ url, force, chatId });
+    return c.json(result);
   } catch (err) {
     if (err instanceof RecipeImportError) {
+      let error: string = err.code;
       if (err.code === 'login_required' && err.site === 'instagram' && (await autoRelogin(fetcherIgLogin))) {
-        return c.json({ error: 'relogin_started', site: 'instagram' }, 422);
+        error = 'relogin_started';
       }
-      return c.json({ error: err.code, ...(err.site ? { site: err.site } : {}) }, err.code === 'fetcher_down' ? 503 : 422);
+      const pending = trackPending({ url, force, chatId, error, site: err.site });
+      const status = err.code === 'fetcher_down' ? 503 : 422;
+      return c.json({ error, ...(err.site ? { site: err.site } : {}), ...(pending ? { pending: true } : {}) }, status);
     }
     throw err;
   }
+});
+
+// Reels waiting for a renewed login (see services/recipe.pending.ts). ?ready=1 → only those
+// whose site's cookies were saved after their last try. The bot retries those.
+recipes.get('/recipes/pending', async (c) => {
+  let sessions: unknown = null;
+  try {
+    const res = await fetcherSessions();
+    if (res.status === 200) sessions = res.data;
+  } catch {
+    // fetcher down: nothing is ready
+  }
+  const rows = withReadiness(listPendingImports(), sessions);
+  return c.json({ pending: c.req.query('ready') === '1' ? rows.filter((r) => r.ready) : rows });
 });
 
 recipes.get('/recipes', (c) => {

@@ -30,3 +30,13 @@ test('cook that cannot send leaves no checklist rows behind', async () => {
   assert.equal(res.status, 502);
   assert.equal(count(), before);
 });
+
+test('pending list works with the fetcher down; nothing is ready then', async () => {
+  const { savePendingImport } = await import('@parent-ai/shared');
+  savePendingImport({ url: 'https://www.instagram.com/reel/ROUTE1/', force: false, chatId: 5, site: 'instagram', error: 'login_required' });
+  const all = await (await recipes.request('/recipes/pending')).json() as { pending: { url: string; ready: boolean }[] };
+  const row = all.pending.find((p) => p.url.endsWith('ROUTE1/'));
+  assert.equal(row?.ready, false);
+  const ready = await (await recipes.request('/recipes/pending?ready=1')).json() as { pending: unknown[] };
+  assert.equal(ready.pending.length, 0);
+});

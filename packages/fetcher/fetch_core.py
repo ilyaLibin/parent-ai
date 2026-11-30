@@ -84,7 +84,7 @@ def validate_cookies(site: str, text: str):
     return True, None
 
 
-def session_status(site: str, text, last_result):
+def session_status(site: str, text, last_result, saved_at=None):
     cookies = _load_jar(text) if text else None
     by_name = {c.name: c for c in cookies or []}
     key = by_name.get(KEY_COOKIE[site])
@@ -94,6 +94,8 @@ def session_status(site: str, text, last_result):
         'accountId': account.value if account is not None and key is not None else None,
         'expiresAt': key.expires if key is not None and key.expires else None,
         'lastResult': last_result,
+        # When the cookies file was last written (paste or automatic login), in seconds.
+        'savedAt': saved_at if text else None,
     }
 
 
