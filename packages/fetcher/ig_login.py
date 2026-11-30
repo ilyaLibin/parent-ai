@@ -78,7 +78,10 @@ def classify_page(url, text):
     if '/two_factor' in path:
         return 'code'
     if path.startswith('/challenge') or path.startswith('/auth_platform'):
-        return 'code' if any(w in t for w in _CODE_WORDS) else 'checkpoint'
+        if any(w in t for w in _CODE_WORDS):
+            return 'code'
+        # Instagram's splash (logo + "from Meta") shows while this page loads.
+        return 'checkpoint' if len(re.sub(r'\s+', ' ', t).strip()) >= 25 else 'unknown'
     if any(p in path for p in _CHECKPOINT_PATHS):
         return 'checkpoint'
     if any(w in t for w in _BAD_PASSWORD):
@@ -324,13 +327,17 @@ class PlaywrightDriver:
             return 'unknown', text
         return outcome, text
 
-    def _wait(self, after_code=False, timeout=30):
+    def _wait(self, after_code=False, timeout=45):
         end = time.time() + timeout
-        outcome = 'unknown'
+        outcome, seen = 'unknown', None
         while time.time() < end:
             time.sleep(1.5)
             self._click_text(_DISMISS[2:])  # cookie banner
             outcome, text = self._classify()
+            page = (urlparse(self._page.url).path, outcome)
+            if page != seen:  # path only — no query string, no page text
+                log.info('instagram login page %s -> %s', *page)
+                seen = page
             if outcome == 'checkpoint' and self._pick_sms(text):
                 continue
             if after_code and outcome == 'code':

@@ -242,3 +242,11 @@ def test_driver_crash_is_failed_browser(tmp_path):
     s = wait_state(m, 'failed')
     assert s['error'] == 'browser'
     m.start(auto=True)  # a crash doesn't block
+
+
+def test_classify_loading_challenge_page_waits():
+    # Instagram's splash (logo + "from Meta") shows while the challenge page loads.
+    assert classify_page('https://www.instagram.com/challenge/AbC123/', '') == 'unknown'
+    assert classify_page('https://www.instagram.com/auth_platform/codeentry/', 'from\nMeta') == 'unknown'
+    assert classify_page('https://www.instagram.com/challenge/AbC123/',
+                         'Help us confirm it\'s you. We suspect automated behavior on your account.') == 'checkpoint'
