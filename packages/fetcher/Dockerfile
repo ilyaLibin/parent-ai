@@ -9,7 +9,11 @@ WORKDIR /app
 COPY packages/fetcher/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY packages/fetcher/app.py packages/fetcher/fetch_core.py ./
+# Headless Chromium for the Instagram re-login (ig_login.py).
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN playwright install --with-deps chromium-headless-shell && chmod -R a+rX /ms-playwright
+
+COPY packages/fetcher/app.py packages/fetcher/fetch_core.py packages/fetcher/ig_login.py ./
 
 # Unprivileged user; /state (cookies) and /fetch_tmp are volumes it owns.
 RUN useradd --uid 10001 --create-home fetcher && mkdir -p /state /fetch_tmp && chown fetcher /state /fetch_tmp

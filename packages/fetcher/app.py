@@ -15,8 +15,9 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, send_file
 
+from ig_login import LoginBusy, LoginManager, LoginRefused, PlaywrightDriver
 from fetch_core import (
     SITES, FetchError, fetch_media, fetch_metadata, resolve_short_link,
     session_status, site_for_url, validate_cookies,
@@ -185,8 +186,28 @@ def read_cookies(site):
         return None
 
 
+def write_cookies(site, text):
+    path = cookie_path(site)
+    tmp = path + '.tmp'
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w') as f:
+        f.write(text if text.lstrip().startswith('# ') else '# Netscape HTTP Cookie File\n' + text)
+    os.replace(tmp, path)
+    status = read_status()
+    status.pop(site, None)  # a new login starts with a clean "last result"
+    with open(status_path(), 'w') as f:
+        json.dump(status, f)
+    log.info('cookies updated for %s', site)
+
+
+ig_login = LoginManager(STATE_DIR, PlaywrightDriver, on_cookies=lambda text: write_cookies('instagram', text))
+
+
 def site_status(site):
-    return session_status(site, read_cookies(site), read_status().get(site))
+    status = session_status(site, read_cookies(site), read_status().get(site))
+    if site == 'instagram':
+        status.update(ig_login.status())
+    return status
 
 
 @app.get('/sessions')
@@ -207,17 +228,7 @@ def put_session(site):
     ok, error = validate_cookies(site, text)
     if not ok:
         return jsonify({'error': error}), 400
-    path = cookie_path(site)
-    tmp = path + '.tmp'
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, 'w') as f:
-        f.write(text if text.lstrip().startswith('# ') else '# Netscape HTTP Cookie File\n' + text)
-    os.replace(tmp, path)
-    status = read_status()
-    status.pop(site, None)  # a new login starts with a clean "last result"
-    with open(status_path(), 'w') as f:
-        json.dump(status, f)
-    log.info('cookies updated for %s', site)
+    write_cookies(site, text)
     return jsonify(site_status(site))
 
 
@@ -229,7 +240,53 @@ def delete_session(site):
         os.remove(cookie_path(site))
     except FileNotFoundError:
         pass
+    if site == 'instagram':
+        ig_login.forget()
     return jsonify(site_status(site))
+
+
+# --- Instagram login (username + password, code from the user) -------------------
+
+@app.put('/sessions/instagram/credentials')
+def ig_credentials():
+    data = request.get_json(silent=True) or {}
+    try:
+        ig_login.save_credentials(data.get('username'), data.get('password'))
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    except LoginBusy:
+        return err('login_in_progress', 409)
+    return jsonify(site_status('instagram'))
+
+
+@app.post('/sessions/instagram/login')
+def ig_start():
+    data = request.get_json(silent=True) or {}
+    try:
+        ig_login.start(auto=data.get('auto') is True)
+    except LoginBusy:
+        return err('login_in_progress', 409)
+    except LoginRefused as e:
+        return jsonify({'error': 'refused', 'reason': e.reason}), 409
+    return jsonify(site_status('instagram'))
+
+
+@app.post('/sessions/instagram/login/code')
+def ig_code():
+    data = request.get_json(silent=True) or {}
+    try:
+        ig_login.submit_code(data.get('code'))
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    return jsonify(site_status('instagram'))
+
+
+@app.get('/sessions/instagram/login/screenshot')
+def ig_screenshot():
+    path = ig_login.screenshot_path
+    if not path:
+        return err('not_found', 404)
+    return send_file(path, mimetype='image/png', max_age=0)
 
 
 if __name__ == '__main__':
