@@ -6,7 +6,7 @@ const FETCHER_TOKEN = process.env.FETCHER_TOKEN || '';
 
 export type ImportErrorCode =
   | 'not_a_recipe' | 'login_required' | 'rate_limited' | 'unavailable' | 'too_long'
-  | 'unsupported_url' | 'fetcher_down' | 'bad_request';
+  | 'unsupported_url' | 'fetcher_down' | 'bad_request' | 'checkpoint' | 'relogin_started';
 
 export class RecipeImportError extends Error {
   constructor(public code: ImportErrorCode, public site?: string) {

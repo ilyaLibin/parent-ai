@@ -70,6 +70,8 @@ export function errorMessage(code: string, site?: string): string {
     case 'login_required':
     case 'rate_limited':
       return `${name} חוסם — צריך לחדש cookies → Settings בדשבורד`;
+    case 'checkpoint':
+      return `${name} מבקש אימות חשבון — בדוק ב-Settings`;
     case 'not_a_recipe':
       return 'לא נראה כמו מתכון';
     case 'fetcher_down':

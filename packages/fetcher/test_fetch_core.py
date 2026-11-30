@@ -167,3 +167,12 @@ def test_normalize_failure_keeps_frames_and_drops_video(tmp_path, monkeypatch):
     result = fetch_core.fetch_media('https://www.instagram.com/reel/x/', 'instagram', None, str(tmp_path))
     assert result == {'video': None, 'frames': ['frame1.jpg', 'frame2.jpg', 'frame3.jpg']}
     assert not (tmp_path / 'video.mp4').exists()
+
+
+def test_classify_checkpoint():
+    assert classify_error('ERROR: checkpoint required') == 'checkpoint'
+    assert classify_error('challenge_required') == 'checkpoint'
+
+
+def test_classify_login_beats_rate_limit():
+    assert classify_error('rate-limit reached or login required') == 'login_required'

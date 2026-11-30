@@ -101,10 +101,12 @@ def classify_error(message: str) -> str:
     m = message.lower()
     if 'unsupported url' in m:
         return 'unsupported_url'
+    if 'checkpoint' in m or 'challenge' in m:
+        return 'checkpoint'
+    if 'login required' in m or 'log in' in m or 'cookies' in m or 'not logged in' in m:
+        return 'login_required'
     if 'rate-limit' in m or 'rate limit' in m or 'too many requests' in m or 'http error 429' in m:
         return 'rate_limited'
-    if 'login required' in m or 'log in' in m or 'cookies' in m or 'checkpoint' in m or 'not logged in' in m:
-        return 'login_required'
     return 'unavailable'
 
 

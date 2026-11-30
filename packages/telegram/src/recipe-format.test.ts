@@ -63,3 +63,8 @@ test('error messages are Hebrew and point to Settings', () => {
   assert.equal(errorMessage('not_a_recipe'), 'לא נראה כמו מתכון');
   assert.equal(errorMessage('fetcher_down'), 'שירות ההורדה לא זמין');
 });
+
+test('checkpoint error points to Settings without asking for cookies', () => {
+  const m = errorMessage('checkpoint', 'instagram');
+  assert.ok(m.includes('אינסטגרם') && m.includes('Settings') && !m.includes('cookies'));
+});
