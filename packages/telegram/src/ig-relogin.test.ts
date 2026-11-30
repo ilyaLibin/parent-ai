@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseLoginCode, shouldConsumeAsCode, RetryQueue, nextAction } from './ig-relogin.js';
+import { parseLoginCode, shouldConsumeAsCode, nextAction } from './ig-relogin.js';
 
 test('parseLoginCode', () => {
   assert.equal(parseLoginCode('123 456'), '123456');
@@ -16,17 +16,6 @@ test('code message passes through when no login waits', () => {
   assert.equal(shouldConsumeAsCode('123456', 'running'), null);
   assert.equal(shouldConsumeAsCode('123456', null), null);
   assert.equal(shouldConsumeAsCode('123456', 'needs_code'), '123456');
-});
-
-test('retry queue dedupes urls', () => {
-  const q = new RetryQueue();
-  q.add(1, 'https://www.instagram.com/reel/A/', false);
-  q.add(1, 'https://www.instagram.com/reel/A/', true);
-  q.add(1, 'https://www.instagram.com/reel/B/', false);
-  const items = q.drain();
-  assert.deepEqual(items.map((i) => i.url), ['https://www.instagram.com/reel/A/', 'https://www.instagram.com/reel/B/']);
-  assert.equal(items[0].force, true);
-  assert.deepEqual(q.drain(), []);
 });
 
 test('nextAction', () => {
@@ -47,59 +36,61 @@ import { ReloginWatcher, isOwnerChat } from './ig-relogin.js';
 
 function harness(states: (LoginViewLike | null)[]) {
   const sent: string[] = [];
-  const retried: string[] = [];
+  let successes = 0;
   let i = 0;
   const w = new ReloginWatcher({
     getLogin: async () => states[Math.min(i++, states.length - 1)],
-    send: async (_chat, text) => { sent.push(text); },
-    retry: async (item) => { retried.push(item.url); },
+    send: async (chat, text) => { sent.push(`${chat}:${text}`); },
+    onSuccess: async () => { successes++; },
     sleep: async () => {},
     maxPolls: 50,
   });
-  return { w, sent, retried };
+  return { w, sent, successes: () => successes };
 }
 type LoginViewLike = { state: 'idle' | 'running' | 'needs_code' | 'ok' | 'failed'; error?: string; attempt?: number };
 
-test('watcher keeps waiting past a long code wait and retries on success', async () => {
+test('watcher keeps waiting past a long code wait and runs onSuccess once', async () => {
   const states: LoginViewLike[] = [{ state: 'running' }];
   for (let k = 0; k < 30; k++) states.push({ state: 'needs_code', attempt: 1 });
   states.push({ state: 'ok' });
-  const { w, sent, retried } = harness(states);
-  await w.add(1, 'https://www.instagram.com/reel/A/', false);
+  const { w, sent, successes } = harness(states);
+  w.add(1);
+  w.add(1);
+  w.add(2);
   await w.idle();
-  assert.deepEqual(sent, ['ask_code', 'success']);
-  assert.deepEqual(retried, ['https://www.instagram.com/reel/A/']);
+  assert.deepEqual(sent, ['1:ask_code', '2:ask_code', '1:success', '2:success']);
+  assert.equal(successes(), 1);
 });
 
 test('watcher treats idle after needs_code as a restart failure', async () => {
-  const { w, sent, retried } = harness([{ state: 'needs_code', attempt: 1 }, { state: 'idle' }]);
-  await w.add(1, 'u1', false);
+  const { w, sent, successes } = harness([{ state: 'needs_code', attempt: 1 }, { state: 'idle' }]);
+  w.add(1);
   await w.idle();
-  assert.deepEqual(sent, ['ask_code', 'failed:restarted']);
-  assert.deepEqual(retried, []);
-});
-
-test('reel queued while success retries run is retried too', async () => {
-  const sent: string[] = [];
-  const retried: string[] = [];
-  let w!: ReloginWatcher;
-  w = new ReloginWatcher({
-    getLogin: async () => ({ state: 'ok' }),
-    send: async (_c, t) => { sent.push(t); },
-    retry: async (item) => {
-      retried.push(item.url);
-      if (item.url === 'u1') await w.add(1, 'u2', false);
-    },
-    sleep: async () => {},
-    maxPolls: 50,
-  });
-  await w.add(1, 'u1', false);
-  await w.idle();
-  assert.deepEqual(retried, ['u1', 'u2']);
+  assert.deepEqual(sent, ['1:ask_code', '1:failed:restarted']);
+  assert.equal(successes(), 0);
 });
 
 test('isOwnerChat', () => {
   assert.equal(isOwnerChat(42, '42'), true);
   assert.equal(isOwnerChat(7, '42'), false);
   assert.equal(isOwnerChat(7, undefined), false);
+});
+
+test('a chat added while onSuccess runs starts a new watch (a new login began)', async () => {
+  const sent: string[] = [];
+  const states: LoginViewLike[] = [{ state: 'ok' }, { state: 'running' }, { state: 'needs_code', attempt: 1 }, { state: 'ok' }];
+  let i = 0;
+  let w!: ReloginWatcher;
+  let successes = 0;
+  w = new ReloginWatcher({
+    getLogin: async () => states[Math.min(i++, states.length - 1)],
+    send: async (chat, text) => { sent.push(`${chat}:${text}`); },
+    onSuccess: async () => { successes++; if (successes === 1) w.add(9); },
+    sleep: async () => {},
+    maxPolls: 50,
+  });
+  w.add(1);
+  await w.idle();
+  assert.deepEqual(sent, ['1:success', '9:ask_code', '9:success']);
+  assert.equal(successes, 2);
 });

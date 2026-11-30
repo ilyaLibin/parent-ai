@@ -1,6 +1,6 @@
 import { Composer, InlineKeyboard, InputFile, type Api } from 'grammy';
 import * as api from '../api-client.js';
-import { extractReelUrl, formatRecipeCard, errorMessage, RELOGIN_STARTED } from '../recipe-format.js';
+import { extractReelUrl, formatRecipeCard, errorMessage, RELOGIN_STARTED, PENDING_NOTE } from '../recipe-format.js';
 import { feedUrl, settingsUrl } from '../feed-url.js';
 import { queueForRelogin } from './ig-login.js';
 
@@ -19,16 +19,17 @@ export async function saveReel(tg: Api, chatId: number, url: string, force: bool
   const pending = await tg.sendMessage(chatId, '⏳ שומר מתכון…');
   const edit = (text: string, reply_markup?: InlineKeyboard) =>
     tg.editMessageText(chatId, pending.message_id, text, { reply_markup }).catch(() => tg.sendMessage(chatId, text, { reply_markup }));
-  const result = await api.importRecipe(url, force);
+  const result = await api.importRecipe(url, force, chatId);
 
   if (!result.ok) {
     console.warn(`[bot] Recipe import failed: ${result.error}${result.site ? ` (${result.site})` : ''}`);
     if (result.error === 'relogin_started') {
       await edit(RELOGIN_STARTED);
-      queueForRelogin(tg, chatId, url, force);
+      queueForRelogin(tg, chatId);
       return;
     }
-    const message = result.error === 'api_down' ? 'משהו השתבש בשמירת המתכון' : errorMessage(result.error, result.site);
+    let message = result.error === 'api_down' ? 'משהו השתבש בשמירת המתכון' : errorMessage(result.error, result.site);
+    if (result.pending) message += `\n${PENDING_NOTE}`;
     await edit(message, SETTINGS_ERRORS.has(result.error) ? settingsKeyboard() : undefined);
     return;
   }

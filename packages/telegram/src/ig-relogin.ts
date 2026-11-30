@@ -21,35 +21,6 @@ export function shouldConsumeAsCode(text: string, state: LoginStateName | null):
   return state === 'needs_code' ? parseLoginCode(text) : null;
 }
 
-export interface RetryItem {
-  chatId: number;
-  url: string;
-  force: boolean;
-}
-
-export class RetryQueue {
-  private items = new Map<string, RetryItem>();
-
-  add(chatId: number, url: string, force: boolean): void {
-    const prev = this.items.get(url);
-    this.items.set(url, { chatId, url, force: force || !!prev?.force });
-  }
-
-  drain(): RetryItem[] {
-    const out = [...this.items.values()];
-    this.items.clear();
-    return out;
-  }
-
-  get size(): number {
-    return this.items.size;
-  }
-
-  peekChats(): number[] {
-    return [...new Set([...this.items.values()].map((i) => i.chatId))];
-  }
-}
-
 export function nextAction(prev: LoginView | null, cur: LoginView): LoginAction {
   if (cur.state === 'ok') return prev?.state === 'ok' ? 'none' : 'success';
   if (cur.state === 'failed') return prev?.state === 'failed' ? 'none' : 'failed';
@@ -71,26 +42,30 @@ export interface WatcherDeps {
   getLogin: () => Promise<LoginView | null>;
   /** key: ask_code | wrong_code | success | failed:<error> */
   send: (chatId: number, key: string) => Promise<void>;
-  retry: (item: RetryItem) => Promise<void>;
+  /** The login worked: retry the reels that were waiting (they live in the api's pending list). */
+  onSuccess: () => Promise<void>;
   sleep: () => Promise<void>;
   /** Backstop only; the watch normally ends when the fetcher's login ends. */
   maxPolls: number;
 }
 
 /**
- * Follows one fetcher login to its end, tells the waiting chats what is happening,
- * and retries their reels on success. Reels added while it runs join the same watch.
+ * Follows one fetcher login to its end and tells the waiting chats what is happening.
+ * On success the waiting reels are retried through onSuccess (the api keeps them, so a
+ * bot restart loses nothing). Chats added while it runs join the same watch.
  */
 export class ReloginWatcher {
-  private queue = new RetryQueue();
+  private chats = new Set<number>();
+  /** Chats added after this login ended (e.g. by a retry in onSuccess): they need a new watch. */
+  private late = new Set<number>();
+  private ended = false;
   private current: Promise<void> | null = null;
 
   constructor(private deps: WatcherDeps) {}
 
-  add(chatId: number, url: string, force: boolean): Promise<void> {
-    this.queue.add(chatId, url, force);
+  add(chatId: number): void {
+    (this.ended ? this.late : this.chats).add(chatId);
     if (!this.current) this.current = this.loop();
-    return Promise.resolve();
   }
 
   async idle(): Promise<void> {
@@ -100,18 +75,25 @@ export class ReloginWatcher {
   private async loop(): Promise<void> {
     try {
       do {
+        this.chats = new Set([...this.chats, ...this.late]);
+        this.late.clear();
+        this.ended = false;
         await this.run();
-      } while (this.queue.size > 0); // a reel queued after this login ended belongs to a new one
+        this.ended = true; // until the loop decides; adds now go to `late`
+        this.chats.clear();
+      } while (this.late.size > 0);
     } catch (err) {
       console.error('[bot] relogin watcher failed:', err);
-      this.queue.drain();
     } finally {
+      this.chats.clear();
+      this.late.clear();
+      this.ended = false;
       this.current = null;
     }
   }
 
   private async tell(key: string): Promise<void> {
-    await Promise.all(this.queue.peekChats().map((c) => this.deps.send(c, key).catch(() => undefined)));
+    for (const c of this.chats) await this.deps.send(c, key).catch(() => undefined);
   }
 
   private async run(): Promise<void> {
@@ -127,17 +109,15 @@ export class ReloginWatcher {
         await this.tell(action);
       } else if (action === 'success') {
         await this.tell('success');
-        while (this.queue.size > 0) {
-          for (const item of this.queue.drain()) await this.deps.retry(item).catch(() => undefined);
-        }
+        this.ended = true;
+        await this.deps.onSuccess().catch(() => undefined);
         return;
       } else if (action === 'failed') {
         await this.tell(`failed:${restarted ? 'restarted' : cur.error ?? 'unknown'}`);
-        this.queue.drain();
+        this.ended = true;
         return;
       }
     }
     await this.tell('failed:code_timeout');
-    this.queue.drain();
   }
 }

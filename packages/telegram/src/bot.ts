@@ -6,6 +6,7 @@ import { checklistFeature } from './features/checklist.js';
 import { recipeFeature } from './features/recipe.js';
 import { feedFeature } from './features/feed.js';
 import { igLoginFeature } from './features/ig-login.js';
+import { startPendingReels } from './features/pending.js';
 import { feedUrl } from './feed-url.js';
 
 const token = process.env.TELEGRAM_BOT_TOKEN;
@@ -48,6 +49,9 @@ if (recipeFeedUrl && menuChatId) {
     .setChatMenuButton({ chat_id: menuChatId, menu_button: { type: 'web_app', text: '🍽 מתכונים', web_app: { url: recipeFeedUrl } } })
     .catch((err) => console.error('[bot] setChatMenuButton failed:', err));
 }
+
+// Reels waiting for a renewed Instagram/Facebook login are retried once it is back.
+startPendingReels(bot.api);
 
 // Error handler
 bot.catch((err) => {

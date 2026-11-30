@@ -2,11 +2,12 @@ import { Composer, type Api } from 'grammy';
 import * as api from '../api-client.js';
 import { ReloginWatcher, isOwnerChat, parseLoginCode, shouldConsumeAsCode } from '../ig-relogin.js';
 import { ASK_CODE, CODE_RECEIVED, RELOGIN_OK, WRONG_CODE, reloginFailedMessage } from '../recipe-format.js';
-import { saveReel, settingsKeyboard } from './recipe.js';
+import { settingsKeyboard } from './recipe.js';
+import { runPendingReels } from './pending.js';
 
 // Instagram re-login: when an import finds the burner account logged out, the api
 // starts a login in the fetcher. Here the bot follows that login, asks for the SMS
-// code, takes the user's code reply, and retries the reels that were waiting.
+// code, takes the user's code reply, and on success retries the waiting reels.
 
 const POLL_MS = 3000;
 const MAX_POLLS = (40 * 60_000) / POLL_MS; // backstop: 3 code tries × 10 min + page loads
@@ -18,7 +19,7 @@ function getWatcher(tg: Api): ReloginWatcher {
     getLogin: api.getIgLogin,
     sleep: () => new Promise((r) => setTimeout(r, POLL_MS)),
     maxPolls: MAX_POLLS,
-    retry: (item) => saveReel(tg, item.chatId, item.url, item.force),
+    onSuccess: () => runPendingReels(tg),
     send: async (chatId, key) => {
       if (key === 'ask_code') await tg.sendMessage(chatId, ASK_CODE);
       else if (key === 'wrong_code') await tg.sendMessage(chatId, WRONG_CODE);
@@ -29,8 +30,9 @@ function getWatcher(tg: Api): ReloginWatcher {
   return watcher;
 }
 
-export function queueForRelogin(tg: Api, chatId: number, url: string, force: boolean): void {
-  void getWatcher(tg).add(chatId, url, force);
+/** Follow the running login for this chat; its reel already waits in the api's pending list. */
+export function queueForRelogin(tg: Api, chatId: number): void {
+  getWatcher(tg).add(chatId);
 }
 
 export const igLoginFeature = new Composer();

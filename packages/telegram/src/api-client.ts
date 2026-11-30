@@ -108,26 +108,26 @@ export interface ImportedRecipe {
 
 export type ImportRecipeResult =
   | { ok: true; recipe: ImportedRecipe; duplicate: boolean }
-  | { ok: false; error: string; site?: string };
+  | { ok: false; error: string; site?: string; pending?: boolean };
 
 const IMPORT_TIMEOUT_MS = 600_000;
 
 // An import downloads and analyzes a video — far slower than other calls, and its
 // failures are expected outcomes (blocked, not a recipe) rather than exceptions.
-export async function importRecipe(url: string, force: boolean): Promise<ImportRecipeResult> {
+export async function importRecipe(url: string, force: boolean, chatId?: number): Promise<ImportRecipeResult> {
   let res: Response;
   try {
     res = await fetch(`${API_BASE}/recipes/import`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url, force }),
+      body: JSON.stringify({ url, force, chatId }),
       signal: AbortSignal.timeout(IMPORT_TIMEOUT_MS),
     });
   } catch {
     return { ok: false, error: 'api_down' };
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) return { ok: false, error: data.error ?? 'unknown', site: data.site };
+  if (!res.ok) return { ok: false, error: data.error ?? 'unknown', site: data.site, pending: data.pending === true };
   return { ok: true, recipe: data.recipe, duplicate: data.duplicate };
 }
 
@@ -171,4 +171,18 @@ export async function submitIgCode(code: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export interface PendingReel {
+  url: string;
+  force: boolean;
+  chatId: number | null;
+  site: string;
+}
+
+/** Reels waiting for a renewed login whose cookies were saved since their last try. */
+export async function getReadyPendingReels(): Promise<PendingReel[]> {
+  const res = await fetch(`${API_BASE}/recipes/pending?ready=1`, { signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw new Error(`pending list: HTTP ${res.status}`);
+  return ((await res.json()) as { pending: PendingReel[] }).pending;
 }

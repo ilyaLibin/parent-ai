@@ -88,7 +88,8 @@ export function errorMessage(code: string, site?: string): string {
 }
 
 // Instagram re-login (the fetcher logs the burner account in again by itself).
-export const RELOGIN_STARTED = 'אינסטגרם התנתק — מתחבר מחדש…';
+export const RELOGIN_STARTED = 'אינסטגרם התנתק — מתחבר מחדש… הסרטון נשמר בהמתנה';
+export const PENDING_NOTE = 'נשמר בהמתנה — אשלים כשהחיבור יחזור';
 export const ASK_CODE = 'אינסטגרם שלח קוד ב-SMS — שלח לי אותו כאן';
 export const WRONG_CODE = 'הקוד שגוי — שלח שוב';
 export const CODE_RECEIVED = 'בודק את הקוד…';
