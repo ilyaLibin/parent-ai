@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { createReadStream, existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -7,7 +7,10 @@ import { getRecipe, searchRecipes, listRecipeTags, deleteRecipe, listRecipesForF
 import { parseRange, seededShuffle, feedItems, buildCookMessages, MAX_CHECKLIST_BUTTONS } from '../services/recipe.feed.js';
 import { sendTelegramPlain, sendTelegramWithKeyboard } from '../services/telegram.service.js';
 import { importRecipe, recipeDir, RecipeImportError } from '../services/recipe.service.js';
-import { fetcherSessions, fetcherPutSession, fetcherDeleteSession } from '../services/fetcher.client.js';
+import {
+  fetcherSessions, fetcherPutSession, fetcherDeleteSession, fetcherIgCredentials, fetcherIgLogin, fetcherIgCode, fetcherIgScreenshot,
+} from '../services/fetcher.client.js';
+import { autoRelogin } from '../services/instagram.relogin.js';
 
 const recipes = new Hono();
 
@@ -22,6 +25,9 @@ recipes.post('/recipes/import', async (c) => {
     return c.json(await importRecipe(body.url, { force: body.force === true }));
   } catch (err) {
     if (err instanceof RecipeImportError) {
+      if (err.code === 'login_required' && err.site === 'instagram' && (await autoRelogin(fetcherIgLogin))) {
+        return c.json({ error: 'relogin_started', site: 'instagram' }, 422);
+      }
       return c.json({ error: err.code, ...(err.site ? { site: err.site } : {}) }, err.code === 'fetcher_down' ? 503 : 422);
     }
     throw err;
@@ -50,6 +56,39 @@ recipes.get('/recipes/sessions', async (c) => {
   try {
     const { status, data } = await fetcherSessions();
     return c.json(data as object, status as 200);
+  } catch {
+    return c.json({ error: 'fetcher_down' }, 503);
+  }
+});
+
+// Instagram login with username + password; the code step is answered by the user
+// (Settings or the bot). Registered before the generic /:site routes.
+async function passThrough(c: Context, run: () => Promise<{ status: number; data: unknown }>) {
+  try {
+    const { status, data } = await run();
+    return c.json(data as object, status as 200);
+  } catch {
+    return c.json({ error: 'fetcher_down' }, 503);
+  }
+}
+
+recipes.put('/recipes/sessions/instagram/credentials', async (c) => {
+  const body = await c.req.json<{ username?: unknown; password?: unknown }>().catch(() => ({} as Record<string, unknown>));
+  return passThrough(c, () => fetcherIgCredentials(body.username, body.password));
+});
+
+recipes.post('/recipes/sessions/instagram/login', (c) => passThrough(c, () => fetcherIgLogin(false)));
+
+recipes.post('/recipes/sessions/instagram/login/code', async (c) => {
+  const body = await c.req.json<{ code?: unknown }>().catch(() => ({} as Record<string, unknown>));
+  return passThrough(c, () => fetcherIgCode(body.code));
+});
+
+recipes.get('/recipes/sessions/instagram/login/screenshot', async (c) => {
+  try {
+    const res = await fetcherIgScreenshot();
+    if (!res.ok) return c.json({ error: 'not_found' }, 404);
+    return new Response(await res.arrayBuffer(), { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' } });
   } catch {
     return c.json({ error: 'fetcher_down' }, 503);
   }

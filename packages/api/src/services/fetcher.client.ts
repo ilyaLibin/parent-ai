@@ -103,3 +103,23 @@ export async function fetcherPutSession(site: string, cookies: string): Promise<
 export async function fetcherDeleteSession(site: string): Promise<{ status: number; data: unknown }> {
   return call('DELETE', `/sessions/${site}`, undefined, 10_000);
 }
+
+// Instagram login with saved credentials (the password goes to the fetcher only).
+export async function fetcherIgCredentials(username: unknown, password: unknown): Promise<{ status: number; data: unknown }> {
+  return call('PUT', '/sessions/instagram/credentials', { username, password }, 10_000);
+}
+
+export async function fetcherIgLogin(auto: boolean): Promise<{ status: number; data: unknown }> {
+  return call('POST', '/sessions/instagram/login', { auto }, 10_000);
+}
+
+export async function fetcherIgCode(code: unknown): Promise<{ status: number; data: unknown }> {
+  return call('POST', '/sessions/instagram/login/code', { code }, 10_000);
+}
+
+export async function fetcherIgScreenshot(): Promise<Response> {
+  return fetch(`${FETCHER_URL}/sessions/instagram/login/screenshot`, {
+    headers: { Authorization: `Bearer ${FETCHER_TOKEN}` },
+    signal: AbortSignal.timeout(10_000),
+  });
+}
