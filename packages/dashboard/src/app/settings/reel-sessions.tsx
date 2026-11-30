@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 // Instagram / Facebook burner-account sessions for the recipe-reel import. The
 // cookies go api → fetcher container and are stored only there; this page never
@@ -13,7 +13,29 @@ interface SessionStatus {
   accountId: string | null;
   expiresAt: number | null;
   lastResult: { at: number; ok: boolean; error?: string } | null;
+  // Instagram only: login with saved username + password.
+  username?: string | null;
+  hasPassword?: boolean;
+  login?: LoginState;
 }
+
+interface LoginState {
+  state: 'idle' | 'running' | 'needs_code' | 'ok' | 'failed';
+  at: number | null;
+  error?: string;
+  attempt?: number;
+  hasScreenshot: boolean;
+}
+
+const LOGIN_ERRORS: Record<string, string> = {
+  bad_password: 'Instagram says the password is wrong.',
+  checkpoint: 'Instagram wants to verify the account — see what it shows below.',
+  code_timeout: 'No code was entered in 10 minutes.',
+  code_wrong: 'The code was wrong 3 times.',
+  unknown: "Login didn't finish — see what Instagram showed below.",
+  browser: "Login didn't finish — see what Instagram showed below.",
+};
+const ACTIVE = new Set(['running', 'needs_code']);
 
 const SITES: { id: Site; name: string; domain: string }[] = [
   { id: 'instagram', name: 'Instagram', domain: 'instagram.com' },
@@ -28,10 +50,179 @@ function formatDate(unixSec: number): string {
 
 function dotFor(s: SessionStatus | undefined, unreachable: boolean): { color: string; label: string } {
   if (unreachable) return { color: 'bg-red-400', label: 'Fetcher unreachable' };
+  if (s?.login?.state === 'needs_code') return { color: 'bg-yellow-400', label: 'Waiting for code' };
   if (!s?.connected) return { color: 'bg-fg-muted/30', label: 'Not connected' };
-  if (s.lastResult && !s.lastResult.ok && BLOCKED.has(s.lastResult.error ?? '')) return { color: 'bg-red-400', label: 'Blocked — refresh cookies' };
+  if (s.lastResult && !s.lastResult.ok && BLOCKED.has(s.lastResult.error ?? '')) {
+    return { color: 'bg-red-400', label: s.hasPassword ? 'Logged out' : 'Blocked — refresh cookies' };
+  }
   if (s.expiresAt && s.expiresAt * 1000 - Date.now() < WEEK_MS) return { color: 'bg-yellow-400', label: 'Expiring soon' };
   return { color: 'bg-green-400', label: 'Connected' };
+}
+
+async function postJson(url: string, method: string, body?: unknown): Promise<{ ok: boolean; data: any }> {
+  try {
+    const res = await fetch(url, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return { ok: res.ok, data: await res.json().catch(() => ({})) };
+  } catch {
+    return { ok: false, data: { error: 'fetcher_down' } };
+  }
+}
+
+function errorText(data: { error?: string; reason?: string }): string {
+  if (data.error === 'fetcher_down') return 'Fetcher is not running.';
+  if (data.error === 'login_in_progress') return 'A login is already running.';
+  if (data.error === 'refused') return data.reason === 'no_credentials' ? 'Enter the username and password first.' : 'Login refused.';
+  return data.error || 'Something went wrong.';
+}
+
+function InstagramLogin({ status, onChange }: { status: SessionStatus | undefined; onChange: (s: SessionStatus) => void }) {
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const login = status?.login;
+  const active = !!login && ACTIVE.has(login.state);
+
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  // Follow a running login until it settles.
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(async () => {
+      const res = await fetch('/api/recipes/sessions').catch(() => null);
+      if (res?.ok) {
+        const all = await res.json().catch(() => ({}));
+        if (all.instagram) onChangeRef.current(all.instagram);
+      }
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [active]);
+
+  async function send(url: string, method: string, body?: unknown) {
+    setBusy(true);
+    setError('');
+    const { ok, data } = await postJson(url, method, body);
+    setBusy(false);
+    if (!ok) {
+      setError(errorText(data));
+      return false;
+    }
+    onChange(data);
+    return true;
+  }
+
+  async function saveCredentials(e: React.FormEvent) {
+    e.preventDefault();
+    if (await send('/api/recipes/sessions/instagram/credentials', 'PUT', { username, password })) setPassword('');
+  }
+
+  async function submitCode(e: React.FormEvent) {
+    e.preventDefault();
+    if (await send('/api/recipes/sessions/instagram/login/code', 'POST', { code: code.replace(/\D/g, '') })) setCode('');
+  }
+
+  return (
+    <div className="space-y-3">
+      {status?.hasPassword && !active && (
+        <div className="flex items-center gap-3 flex-wrap">
+          <span className="text-sm">Logged in as <strong>@{status.username}</strong></span>
+          <button
+            onClick={() => send('/api/recipes/sessions/instagram/login', 'POST')}
+            disabled={busy}
+            className="btn-accent rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-50"
+          >
+            Log in again
+          </button>
+        </div>
+      )}
+
+      {login?.state === 'running' && (
+        <p className="text-sm text-fg-secondary flex items-center gap-2">
+          <span className="inline-block w-3 h-3 rounded-full border-2 border-accent border-t-transparent animate-spin" />
+          Logging in to Instagram…
+        </p>
+      )}
+
+      {login?.state === 'needs_code' && (
+        <form onSubmit={submitCode} className="space-y-2">
+          <p className="text-sm">
+            {login.error === 'code_wrong' ? 'Wrong code, try again.' : 'Instagram sent a code to your phone.'}
+            {' '}You can also send it to the Telegram bot.
+          </p>
+          <div className="flex gap-2">
+            <input
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              placeholder="123456"
+              className="input-inset rounded-lg px-3 py-2 text-base w-36 tracking-widest"
+            />
+            <button disabled={busy || code.replace(/\D/g, '').length < 6} className="btn-accent rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50">
+              Confirm
+            </button>
+          </div>
+        </form>
+      )}
+
+      {login?.state === 'ok' && <p className="text-sm text-green-400">Connected — session saved.</p>}
+
+      {login?.state === 'failed' && (
+        <div className="space-y-2">
+          <p className="text-sm text-error">{LOGIN_ERRORS[login.error ?? ''] ?? LOGIN_ERRORS.unknown}</p>
+          {login.hasScreenshot && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={`/api/recipes/sessions/instagram/login/screenshot?t=${login.at ?? 0}`}
+              alt="What Instagram showed"
+              className="w-full rounded-lg border border-border"
+            />
+          )}
+        </div>
+      )}
+
+      {!active && (
+        <form onSubmit={saveCredentials} className="space-y-2">
+          {status?.hasPassword && <p className="text-xs text-fg-muted">Change the saved login:</p>}
+          <input
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="Username"
+            className="w-full input-inset rounded-lg px-3 py-2 text-base"
+          />
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="current-password"
+            placeholder="Password"
+            className="w-full input-inset rounded-lg px-3 py-2 text-base"
+          />
+          <button
+            disabled={busy || !username.trim() || !password}
+            className="btn-accent rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {busy ? '...' : 'Log in'}
+          </button>
+        </form>
+      )}
+
+      {error && <p className="text-xs text-error">{error}</p>}
+      <p className="text-xs text-fg-muted">
+        The password is kept only in the isolated fetcher container. When Instagram logs the account out, it logs in
+        again by itself and the bot asks you for the SMS code if Instagram sends one.
+      </p>
+    </div>
+  );
 }
 
 function SiteCard({ site, status, unreachable, onChange }: {
@@ -101,6 +292,67 @@ function SiteCard({ site, status, unreachable, onChange }: {
         </div>
       )}
 
+      {site.id === 'instagram' && <InstagramLogin status={status} onChange={onChange} />}
+
+      {site.id === 'instagram' ? (
+        <details className="text-sm">
+          <summary className="text-xs text-fg-muted cursor-pointer">Advanced: paste cookies.txt</summary>
+          <div className="space-y-3 mt-3">
+          <div>
+            <label className="block text-xs text-fg-muted mb-1 uppercase tracking-wider">cookies.txt</label>
+            <textarea
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              rows={4}
+              spellCheck={false}
+              className="w-full input-inset rounded-lg px-3 py-2 text-xs font-mono"
+              placeholder={`Paste the exported ${site.domain} cookies.txt here`}
+            />
+            <input
+              type="file"
+              accept=".txt,text/plain"
+              onChange={(e) => loadFile(e.target.files?.[0])}
+              className="mt-2 text-xs text-fg-muted"
+            />
+            {error && <p className="text-xs text-error mt-2">{error}</p>}
+          </div>
+
+          <div className="flex items-center gap-3">
+            <button
+              onClick={save}
+              disabled={saving || !text.trim()}
+              className="btn-accent rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {saving ? '...' : saved ? 'Saved' : 'Save cookies'}
+            </button>
+          </div>
+
+          <button onClick={() => setGuideOpen(!guideOpen)} className="text-xs text-fg-muted hover:text-fg transition-colors">
+            {guideOpen ? '▾' : '▸'} How to get cookies.txt
+          </button>
+          {guideOpen && (
+            <ol className="list-decimal list-inside space-y-1 text-xs text-fg-secondary">
+              <li>In Chrome, log in to the <strong>throwaway</strong> {site.name} account (never your own).</li>
+              <li>
+                Install{' '}
+                <a
+                  href="https://chromewebstore.google.com/search/Get%20cookies.txt%20LOCALLY"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-accent hover:underline"
+                >
+                  Get cookies.txt LOCALLY
+                </a>
+                .
+              </li>
+              <li>On {site.domain}, open the extension and export the cookies for this site.</li>
+              <li>Paste the file contents above (or choose the file) and save.</li>
+            </ol>
+          )}
+          </div>
+        </details>
+      ) : (
+        <>
       <div>
         <label className="block text-xs text-fg-muted mb-1 uppercase tracking-wider">cookies.txt</label>
         <textarea
@@ -128,14 +380,6 @@ function SiteCard({ site, status, unreachable, onChange }: {
         >
           {saving ? '...' : saved ? 'Saved' : 'Save cookies'}
         </button>
-        {status?.connected && (
-          <button
-            onClick={disconnect}
-            className="px-4 py-2 bg-red-500/10 hover:bg-red-500/20 text-error rounded-lg text-sm border border-red-500/20 transition-colors"
-          >
-            Disconnect
-          </button>
-        )}
       </div>
 
       <button onClick={() => setGuideOpen(!guideOpen)} className="text-xs text-fg-muted hover:text-fg transition-colors">
@@ -159,6 +403,17 @@ function SiteCard({ site, status, unreachable, onChange }: {
           <li>On {site.domain}, open the extension and export the cookies for this site.</li>
           <li>Paste the file contents above (or choose the file) and save.</li>
         </ol>
+      )}
+        </>
+      )}
+
+      {(status?.connected || status?.hasPassword) && (
+        <button
+          onClick={disconnect}
+          className="px-4 py-2 bg-red-500/10 hover:bg-red-500/20 text-error rounded-lg text-sm border border-red-500/20 transition-colors"
+        >
+          Disconnect
+        </button>
       )}
     </div>
   );
