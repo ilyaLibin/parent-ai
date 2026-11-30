@@ -221,26 +221,37 @@ export interface EventEdit {
 interface EventTimes {
   start?: { date?: string | null; dateTime?: string | null } | null;
   end?: { date?: string | null; dateTime?: string | null } | null;
+  recurrence?: string[] | null;
 }
 
-/** The end that keeps the current length when only the start moves. */
-function keptEnd(current: EventTimes | undefined, newStart: string, allDay: boolean): string | undefined {
+const HOUR_MS = 3_600_000;
+const DAY_MS = 86_400_000;
+
+/** Instant of a datetime; one without an offset is Israel wall-clock time. */
+function toMs(v: string): number {
+  if (!v.includes('T')) return Date.parse(`${v.slice(0, 10)}T00:00:00Z`);
+  return Date.parse(/([+-]\d\d:\d\d|Z)$/.test(v) ? v : `${v}${getUtcOffset(v.slice(0, 10))}`);
+}
+
+const isoUtc = (ms: number) => new Date(ms).toISOString().replace('.000Z', 'Z');
+const addDays = (date: string, n: number) => new Date(Date.parse(`${date.slice(0, 10)}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+const daysBetween = (a: string, b: string) => Math.round((toMs(b.slice(0, 10)) - toMs(a.slice(0, 10))) / DAY_MS);
+
+/** The end for a new start when no end is given: keep the current length, else 1 day / 1 hour. */
+function defaultEnd(current: EventTimes | undefined, start: string, allDay: boolean): string {
+  const wasAllDay = current?.start?.date ? true : current?.start?.dateTime ? false : undefined;
   if (allDay) {
     const s = current?.start?.date, e = current?.end?.date;
-    if (!s || !e) return undefined;
-    const span = Date.parse(e) - Date.parse(s);
-    return new Date(Date.parse(newStart) + span).toISOString().slice(0, 10);
+    return addDays(start, wasAllDay && s && e ? Math.max(1, daysBetween(s, e)) : 1);
   }
   const s = current?.start?.dateTime, e = current?.end?.dateTime;
-  if (!s || !e) return undefined;
-  const offset = newStart.match(/([+-]\d\d:\d\d|Z)$/)?.[1];
-  const end = new Date(Date.parse(newStart) + (Date.parse(e) - Date.parse(s)));
-  if (!offset || offset === 'Z') return end.toISOString().replace('.000Z', 'Z');
-  // Write the end in the same offset as the start.
-  const sign = offset[0] === '-' ? -1 : 1;
-  const mins = sign * (Number(offset.slice(1, 3)) * 60 + Number(offset.slice(4, 6)));
-  return new Date(end.getTime() + mins * 60_000).toISOString().slice(0, 19) + offset;
+  const length = wasAllDay === false && s && e ? toMs(e) - toMs(s) : HOUR_MS;
+  return isoUtc(toMs(start) + length);
 }
+
+const at = (v: string, allDay: boolean) => (allDay
+  ? { date: v.slice(0, 10), dateTime: null, timeZone: FAMILY_TIMEZONE }
+  : { dateTime: v, date: null, timeZone: FAMILY_TIMEZONE });
 
 /** A Calendar API patch body with only the fields given. */
 export function buildEventPatch(p: EventEdit, current?: EventTimes): Record<string, unknown> {
@@ -252,19 +263,44 @@ export function buildEventPatch(p: EventEdit, current?: EventTimes): Record<stri
   if (colorId) out.colorId = colorId;
   if (p.startDate !== undefined) {
     const allDay = p.isAllDay ?? !p.startDate.includes('T');
-    const end = p.endDate ?? keptEnd(current, p.startDate, allDay) ?? p.startDate;
-    const at = (v: string) => (allDay
-      ? { date: v.slice(0, 10), dateTime: null, timeZone: FAMILY_TIMEZONE }
-      : { dateTime: v, date: null, timeZone: FAMILY_TIMEZONE });
-    out.start = at(p.startDate);
-    out.end = at(end);
+    out.start = at(p.startDate, allDay);
+    out.end = at(p.endDate ?? defaultEnd(current, p.startDate, allDay), allDay);
   } else if (p.endDate !== undefined) {
-    const allDay = p.isAllDay ?? !p.endDate.includes('T');
-    out.end = allDay ? { date: p.endDate.slice(0, 10), dateTime: null, timeZone: FAMILY_TIMEZONE } : { dateTime: p.endDate, date: null, timeZone: FAMILY_TIMEZONE };
+    out.end = at(p.endDate, p.isAllDay ?? !p.endDate.includes('T'));
   }
   if (p.recurrenceRule !== undefined) {
     const rule = p.recurrenceRule.trim();
-    out.recurrence = rule ? [rule.toUpperCase().startsWith('RRULE:') ? rule : `RRULE:${rule}`] : [];
+    // Keep EXDATE/RDATE lines (occurrences the user removed or added) when only the rule changes.
+    const others = (current?.recurrence ?? []).filter((l) => !l.toUpperCase().startsWith('RRULE:'));
+    out.recurrence = rule ? [...others, rule.toUpperCase().startsWith('RRULE:') ? rule : `RRULE:${rule}`] : [];
+  }
+  return out;
+}
+
+/**
+ * The agent sees occurrences, but a series edit patches the series' first event. Turn new
+ * occurrence times into the same shift of the series' own start/end, so earlier
+ * occurrences stay where they are.
+ */
+export function seriesEdit(edit: EventEdit, occurrence: EventTimes, master: EventTimes): EventEdit {
+  if (edit.startDate === undefined && edit.endDate === undefined) return edit;
+  const occAllDay = !!occurrence.start?.date;
+  const newAllDay = edit.isAllDay ?? !(edit.startDate ?? edit.endDate)!.includes('T');
+  if (newAllDay !== occAllDay) {
+    throw new Error('A whole series cannot switch between all-day and timed here — change it on one occurrence, or recreate the series.');
+  }
+  const shift = (newValue: string, occValue: string | null | undefined, masterValue: string | null | undefined): string => {
+    if (!occValue || !masterValue) throw new Error('Could not read the series times.');
+    return occAllDay
+      ? addDays(masterValue, daysBetween(occValue, newValue))
+      : isoUtc(toMs(masterValue) + (toMs(newValue) - toMs(occValue)));
+  };
+  const out: EventEdit = { ...edit };
+  if (edit.startDate !== undefined) {
+    out.startDate = shift(edit.startDate, occurrence.start?.date ?? occurrence.start?.dateTime, master.start?.date ?? master.start?.dateTime);
+  }
+  if (edit.endDate !== undefined) {
+    out.endDate = shift(edit.endDate, occurrence.end?.date ?? occurrence.end?.dateTime, master.end?.date ?? master.end?.dateTime);
   }
   return out;
 }
@@ -301,7 +337,8 @@ export async function updateCalendarEvent(eventId: string, scope: EventScope, ed
   if (edit.recurrenceRule !== undefined && current.recurringEventId) {
     throw new Error('Recurrence can only be changed on the whole series (scope "series").');
   }
-  const res = await calendar.events.patch({ calendarId: calendarId(), eventId: target, requestBody: buildEventPatch(edit, current) });
+  const patch = target === occurrence.id ? edit : seriesEdit(edit, occurrence, current);
+  const res = await calendar.events.patch({ calendarId: calendarId(), eventId: target, requestBody: buildEventPatch(patch, current) });
   return { eventId: res.data.id, summary: res.data.summary, start: res.data.start?.dateTime || res.data.start?.date, htmlLink: res.data.htmlLink };
 }
 

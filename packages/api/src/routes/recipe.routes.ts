@@ -25,9 +25,10 @@ recipes.post('/recipes/import', async (c) => {
   const url = body.url;
   const force = body.force === true;
   const chatId = typeof body.chatId === 'number' && Number.isSafeInteger(body.chatId) ? body.chatId : null;
+  const startedAt = Date.now();
   try {
     const result = await importRecipe(url, { force });
-    trackPending({ url, force, chatId });
+    trackPending({ url, force, chatId, startedAt });
     return c.json(result);
   } catch (err) {
     if (err instanceof RecipeImportError) {
@@ -35,10 +36,11 @@ recipes.post('/recipes/import', async (c) => {
       if (err.code === 'login_required' && err.site === 'instagram' && (await autoRelogin(fetcherIgLogin))) {
         error = 'relogin_started';
       }
-      const pending = trackPending({ url, force, chatId, error, site: err.site });
+      const pending = trackPending({ url, force, chatId, error, site: err.site, startedAt });
       const status = err.code === 'fetcher_down' ? 503 : 422;
       return c.json({ error, ...(err.site ? { site: err.site } : {}), ...(pending ? { pending: true } : {}) }, status);
     }
+    trackPending({ url, force, chatId, error: 'unexpected', startedAt }); // keep a waiting reel, no retry loop
     throw err;
   }
 });

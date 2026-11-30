@@ -258,3 +258,8 @@ export function listPendingImports(): PendingImport[] {
     url: r.url, force: !!r.force, chatId: r.chat_id, site: r.site, error: r.error, createdAt: r.created_at, triedAt: r.tried_at,
   }));
 }
+
+/** Note another failed try of a waiting reel. Returns false when the reel is not waiting. */
+export function touchPendingImport(url: string, now: number): boolean {
+  return db.prepare('UPDATE recipe_pending SET tried_at = ? WHERE url = ?').run(now, url).changes > 0;
+}

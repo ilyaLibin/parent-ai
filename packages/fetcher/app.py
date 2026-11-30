@@ -205,7 +205,7 @@ ig_login = LoginManager(STATE_DIR, PlaywrightDriver, on_cookies=lambda text: wri
 
 def site_status(site):
     try:
-        saved_at = int(os.path.getmtime(cookie_path(site)))
+        saved_at = round(os.path.getmtime(cookie_path(site)), 3)  # ms: compared with import start times
     except OSError:
         saved_at = None
     status = session_status(site, read_cookies(site), read_status().get(site), saved_at)

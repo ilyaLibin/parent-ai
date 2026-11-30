@@ -47,6 +47,8 @@ const SCOPES = new Set(['occurrence', 'series']);
 
 interface Proposal {
   runId: number | undefined;
+  /** The chat it was proposed in; undefined when a scheduled task proposed it (never confirmable). */
+  chatId: string | undefined;
   createdAt: number;
   summary: string;
   execute: () => Promise<void>;
@@ -166,10 +168,10 @@ function formatWhen(start: string | null | undefined, isAllDay: boolean): string
 export function createGoogleTools(deps: GoogleDeps = realDeps) {
   const proposals = new Map<string, Proposal>();
 
-  function propose(runId: number | undefined, summary: string, execute: () => Promise<void>) {
+  function propose(ctx: ToolContext, summary: string, execute: () => Promise<void>) {
     for (const [id, p] of proposals) if (deps.now() - p.createdAt > PROPOSAL_TTL_MS) proposals.delete(id);
     const id = randomUUID().slice(0, 8);
-    proposals.set(id, { runId, createdAt: deps.now(), summary, execute });
+    proposals.set(id, { runId: ctx.runId, chatId: ctx.chatId, createdAt: deps.now(), summary, execute });
     return { success: true, proposalId: id, summary, note: 'Nothing is deleted yet. Ask the user to confirm, then call confirmDeletion.' };
   }
 
@@ -198,7 +200,7 @@ export function createGoogleTools(deps: GoogleDeps = realDeps) {
         const series = scope === 'series' && e.recurring && e.seriesId;
         const target = series ? e.seriesId! : eventId;
         const summary = `Delete calendar event "${e.summary}" — ${series ? 'every occurrence of the series' : formatWhen(e.start, e.isAllDay)}`;
-        return propose(ctx.runId, summary, () => deps.deleteEvent(target));
+        return propose(ctx, summary, () => deps.deleteEvent(target));
       } catch (err) {
         return fail(err);
       }
@@ -224,7 +226,7 @@ export function createGoogleTools(deps: GoogleDeps = realDeps) {
       try {
         const t = await deps.getTask(taskId, list);
         const due = t.due ? ` (due ${t.due.slice(0, 10)})` : '';
-        return propose(ctx.runId, `Delete task "${t.title ?? taskId}"${due}`, () => deps.deleteTask(taskId, list));
+        return propose(ctx, `Delete task "${t.title ?? taskId}"${due}`, () => deps.deleteTask(taskId, list));
       } catch (err) {
         return fail(err);
       }
@@ -233,9 +235,12 @@ export function createGoogleTools(deps: GoogleDeps = realDeps) {
     async confirmDeletion(args, ctx) {
       // Chat history keeps only text, so on the user's "yes" the next run may not know
       // the id — fall back to the newest proposal from an earlier run.
+      // Only the user can confirm: a later chat run in the chat the deletion was proposed
+      // in. Scheduled tasks (no chatId) can neither confirm nor have their proposals confirmed.
+      if (!ctx.chatId) return fail('Deletions can only be confirmed by the user in the chat.');
       let id = str(args.proposalId);
       if (!id) {
-        const earlier = [...proposals.entries()].filter(([, p]) => p.runId === undefined || p.runId !== ctx.runId);
+        const earlier = [...proposals.entries()].filter(([, p]) => p.chatId === ctx.chatId && p.runId !== ctx.runId);
         id = earlier.at(-1)?.[0]; // Map keeps insertion order: the last one is the newest
       }
       if (!id) return fail('Nothing is waiting for confirmation. Propose the deletion again.');
@@ -244,7 +249,10 @@ export function createGoogleTools(deps: GoogleDeps = realDeps) {
         proposals.delete(id);
         return fail('Unknown or expired proposal. Propose the deletion again.');
       }
-      if (p.runId !== undefined && p.runId === ctx.runId) {
+      if (p.chatId !== ctx.chatId) {
+        return fail('This deletion was not proposed in this chat. Propose it again.');
+      }
+      if (p.runId === ctx.runId) {
         return fail('The user has not confirmed yet. Show them the summary and wait for their reply.');
       }
       proposals.delete(id);

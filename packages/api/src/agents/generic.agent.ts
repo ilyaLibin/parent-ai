@@ -206,7 +206,7 @@ export async function runGenericAgent(opts: {
       for (const call of functionCalls) {
         const args = (call.args || {}) as Record<string, unknown>;
         console.log(`[agent] Tool call: ${call.name}(${JSON.stringify(args).substring(0, 100)})`);
-        const result = await executeTool(call.name!, args, { runId });
+        const result = await executeTool(call.name!, args, { runId, chatId: opts.chatId });
         steps.push({ type: 'tool_call', name: call.name!, args, result });
         responseParts.push({
           functionResponse: { name: call.name!, id: call.id, response: { result } },

@@ -19,7 +19,9 @@ function setup() {
     now: () => now,
   };
   const tools = createGoogleTools(deps);
-  const run = (name: string, args: Record<string, unknown>, runId: number) => tools.implementations[name](args, { runId });
+  // chatId null = a scheduled-task run (no chat)
+  const run = (name: string, args: Record<string, unknown>, runId: number, chatId: string | null = 'C1') =>
+    tools.implementations[name](args, { runId, chatId: chatId ?? undefined });
   return { calls, run, tools, advance: (ms: number) => { now += ms; } };
 }
 
@@ -77,4 +79,22 @@ test('bad input is an error result, not a throw', async () => {
   const { run } = setup();
   assert.equal((await run('updateCalendarEvent', { eventId: 'x', scope: 'sometimes' }, 1) as { success: boolean }).success, false);
   assert.equal((await run('deleteTask', {}, 1) as { success: boolean }).success, false);
+});
+
+test('only a later chat run in the same chat can confirm; scheduled tasks never can', async () => {
+  const { calls, run } = setup();
+  const p = await run('deleteTask', { taskId: 'T1' }, 1, 'C1') as { proposalId: string };
+  assert.equal((await run('confirmDeletion', {}, 2, null) as { success: boolean }).success, false); // a cron task run
+  assert.equal((await run('confirmDeletion', { proposalId: p.proposalId }, 3, null) as { success: boolean }).success, false);
+  assert.equal((await run('confirmDeletion', { proposalId: p.proposalId }, 4, 'OTHER') as { success: boolean }).success, false);
+  assert.deepEqual(calls, []);
+  assert.equal((await run('confirmDeletion', {}, 5, 'C1') as { success: boolean }).success, true);
+  assert.deepEqual(calls, ['delete-task T1 -']);
+});
+
+test('a delete proposed by a scheduled task cannot be confirmed', async () => {
+  const { calls, run } = setup();
+  const p = await run('deleteTask', { taskId: 'T1' }, 1, null) as { proposalId: string };
+  assert.equal((await run('confirmDeletion', { proposalId: p.proposalId }, 2, 'C1') as { success: boolean }).success, false);
+  assert.deepEqual(calls, []);
 });

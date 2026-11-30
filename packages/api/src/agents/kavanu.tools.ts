@@ -17,6 +17,8 @@ import { createCalendarEvent as createGCalEvent } from '../services/google-calen
 
 export interface ToolContext {
   runId?: number;
+  /** Set for chat runs (the Telegram chat); absent for scheduled tasks. */
+  chatId?: string;
 }
 
 const SALON_LOCATION = 'מספרת רונן לוי, שדרות מוריה 52, חיפה';
