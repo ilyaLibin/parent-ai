@@ -209,13 +209,16 @@ class LoginManager:
         with self._lock:
             self._login = {'state': state, 'at': int(self._clock()), **extra}
 
+    def _screenshot(self, driver):
+        try:
+            driver.screenshot(self._shot_path)
+            os.chmod(self._shot_path, 0o600)
+        except Exception:  # noqa: BLE001 — a missing screenshot must not hide the error
+            log.warning('instagram login: screenshot failed')
+
     def _fail(self, driver, error):
         if driver is not None:
-            try:
-                driver.screenshot(self._shot_path)
-                os.chmod(self._shot_path, 0o600)
-            except Exception:  # noqa: BLE001 — a missing screenshot must not hide the error
-                log.warning('instagram login: screenshot failed')
+            self._screenshot(driver)
         if error in BLOCKING:
             self._update(blocked=True)
         log.warning('instagram login failed: %s', error)
@@ -232,6 +235,8 @@ class LoginManager:
                 if attempt > MAX_CODE_TRIES:
                     self._fail(None, 'code_wrong')
                     return
+                if attempt > 1:
+                    self._screenshot(driver)  # what Instagram said about the last code
                 self._set('needs_code', attempt=attempt, **({'error': 'code_wrong'} if attempt > 1 else {}))
                 try:
                     code = self._codes.get(timeout=self._code_timeout)
@@ -361,14 +366,36 @@ class PlaywrightDriver:
         self._page.locator(_PASSWORD_INPUT).first.press('Enter')
         return self._wait()
 
+    def _describe_form(self):
+        """Input attributes and button names on the page, for the log. No values, no page text."""
+        try:
+            return self._page.evaluate("""() => ({
+                inputs: [...document.querySelectorAll('input')].filter(i => i.offsetParent !== null).map(i =>
+                    [i.name, i.type, i.autocomplete, i.inputMode, i.maxLength].join('/')),
+                buttons: [...document.querySelectorAll('button, [role=button]')].filter(b => b.offsetParent !== null)
+                    .map(b => (b.innerText || b.getAttribute('aria-label') || '').trim().slice(0, 30)).filter(Boolean),
+            })""")
+        except Exception:  # noqa: BLE001
+            return None
+
     def submit_code(self, code):
+        log.info('instagram code page form: %s', self._describe_form())
         for sel in _CODE_INPUTS:
             loc = self._page.locator(sel)
             if loc.count() and loc.first.is_visible():
-                loc.first.fill(code)
-                if not self._click_text(_SUBMIT_LABELS):
-                    loc.first.press('Enter')
+                # Type key by key: Meta's code pages may split the code into one box per digit,
+                # and fill() would put all digits into the first box.
+                loc.first.click()
+                loc.first.fill('')
+                self._page.keyboard.type(code, delay=120)
+                time.sleep(0.5)
+                clicked = self._click_text(_SUBMIT_LABELS)
+                if not clicked:
+                    self._page.keyboard.press('Enter')
+                log.info('instagram code typed into %s, submit %s', sel, 'button' if clicked else 'Enter')
                 break
+        else:
+            log.warning('instagram code page: no code input found')
         return self._wait(after_code=True)
 
     def cookies(self):

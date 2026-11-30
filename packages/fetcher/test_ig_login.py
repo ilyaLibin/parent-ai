@@ -250,3 +250,19 @@ def test_classify_loading_challenge_page_waits():
     assert classify_page('https://www.instagram.com/auth_platform/codeentry/', 'from\nMeta') == 'unknown'
     assert classify_page('https://www.instagram.com/challenge/AbC123/',
                          'Help us confirm it\'s you. We suspect automated behavior on your account.') == 'checkpoint'
+
+
+def test_wrong_code_saves_screenshot(tmp_path):
+    m, _, _ = make(tmp_path, ['code', 'code', 'logged_in'])
+    m.save_credentials('burner', 'secret')
+    wait_state(m, 'needs_code')
+    assert not m.status()['login']['hasScreenshot']
+    m.submit_code('111111')
+    end = time.time() + 3
+    while m.status()['login'].get('attempt') != 2 and time.time() < end:
+        time.sleep(0.01)
+    s = m.status()['login']
+    assert s['error'] == 'code_wrong' and s['hasScreenshot']
+    assert stat.S_IMODE(os.stat(m.screenshot_path).st_mode) == 0o600
+    m.submit_code('222222')
+    wait_state(m, 'ok')
