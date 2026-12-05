@@ -25,6 +25,7 @@ import { createCalendarEvent as createGCalEvent, listEvents as listGCalEvents } 
 import { createTask as createGTask, listTasks as listGTasks, getTask as getGTask } from '../services/google-tasks.service.js';
 import { kavanuToolDefinitions, kavanuToolImplementations, type ToolContext } from './kavanu.tools.js';
 import { googleToolDefinitions, googleToolImplementations } from './google.tools.js';
+import { browserToolDefinitions, browserToolImplementations } from './browser.tools.js';
 import { harelToolDefinitions, harelToolImplementations } from './harel.tools.js';
 import { recipeToolDefinitions, recipeToolImplementations } from './recipe.tools.js';
 
@@ -422,6 +423,7 @@ export const toolDefinitions: FunctionDeclaration[] = [
   },
   ...kavanuToolDefinitions,
   ...googleToolDefinitions,
+  ...browserToolDefinitions,
   ...harelToolDefinitions,
   ...recipeToolDefinitions,
 ];
@@ -710,6 +712,7 @@ const toolImplementations: Record<string, (args: Record<string, unknown>, ctx: T
 
   ...kavanuToolImplementations,
   ...googleToolImplementations,
+  ...browserToolImplementations,
   ...harelToolImplementations,
   ...recipeToolImplementations,
 };
