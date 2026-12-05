@@ -6,6 +6,7 @@ import { checklistFeature } from './features/checklist.js';
 import { recipeFeature } from './features/recipe.js';
 import { feedFeature } from './features/feed.js';
 import { igLoginFeature } from './features/ig-login.js';
+import { browserFeature, startBrowserEvents } from './features/browser.js';
 import { startPendingReels } from './features/pending.js';
 import { feedUrl } from './feed-url.js';
 
@@ -20,6 +21,10 @@ export const bot = new Bot(token);
 bot.use(summaryFeature);
 bot.use(statusFeature);
 bot.use(checklistFeature);
+
+// Browser agent (replies to its questions, /web, /browser, /webstop) — before the login-code
+// handler, since an answer to the agent may be a code too
+bot.use(browserFeature);
 
 // Instagram login codes, then reel links → recipe import (both before the free-text chat feature)
 bot.use(igLoginFeature);
@@ -37,6 +42,9 @@ bot.api.setMyCommands([
   { command: 'status', description: 'System status' },
   { command: 'groups', description: 'List tracked groups' },
   { command: 'recipes', description: 'Recipe feed' },
+  { command: 'web', description: 'Do something on a website (browser agent)' },
+  { command: 'browser', description: 'Open the live browser' },
+  { command: 'webstop', description: 'Stop the running browser task' },
 ]);
 
 // The recipe feed one tap away, next to the message box.
@@ -52,6 +60,7 @@ if (recipeFeedUrl && menuChatId) {
 
 // Reels waiting for a renewed Instagram/Facebook login are retried once it is back.
 startPendingReels(bot.api);
+startBrowserEvents(bot.api);
 
 // Error handler
 bot.catch((err) => {

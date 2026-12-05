@@ -1,0 +1,94 @@
+import { Composer, GrammyError, InlineKeyboard, type Api } from 'grammy';
+import * as runner from '../browser-client.js';
+import { isOwnerChat } from '../ig-relogin.js';
+import { CONTINUING, NOT_WAITING, OPEN_BROWSER, eventMessage, needsViewerLink, parseCallback } from '../browser-format.js';
+
+// Browser agent (Claude Code + Chrome on the Mac mini): /web starts a task, /browser opens
+// the live browser, /webstop stops the running task. The runner's events (questions, login
+// requests, results) are polled and sent here; a reply to a question goes back to the task.
+
+const POLL_MS = 3000;
+const owner = (chatId: number) => isOwnerChat(chatId, process.env.TELEGRAM_CHAT_ID);
+
+export const browserFeature = new Composer();
+
+browserFeature.command('web', async (ctx, next) => {
+  if (!runner.browserConfigured() || !owner(ctx.chat.id)) return next();
+  const prompt = ctx.match.trim();
+  if (!prompt) return ctx.reply('שימוש: /web <מה לעשות באתר>');
+  const t = await runner.submitTask(String(ctx.chat.id), prompt);
+  // "started" arrives as an event when it actually starts
+  if (t.status === 'queued') await ctx.reply('נכנס לתור — משימה אחרת רצה עכשיו.');
+});
+
+browserFeature.command('browser', async (ctx, next) => {
+  if (!runner.browserConfigured() || !owner(ctx.chat.id)) return next();
+  const url = await runner.viewerLink();
+  await ctx.reply('הדפדפן של הסוכן (הקישור תקף 24 שעות):', { reply_markup: new InlineKeyboard().url(OPEN_BROWSER, url) });
+});
+
+browserFeature.command('webstop', async (ctx, next) => {
+  if (!runner.browserConfigured() || !owner(ctx.chat.id)) return next();
+  const running = (await runner.activeTasks()).find((t) => t.status === 'running');
+  if (!running) return ctx.reply('אין משימה שרצה עכשיו.');
+  await runner.cancelTask(running.id);
+  await ctx.reply('עצרתי את המשימה.');
+});
+
+browserFeature.on('callback_query:data', async (ctx, next) => {
+  const cb = parseCallback(ctx.callbackQuery.data);
+  if (!cb || !runner.browserConfigured() || !ctx.chat || !owner(ctx.chat.id)) return next();
+  if (cb.action === 'done') {
+    const status = await runner.loginDone(cb.taskId);
+    await ctx.answerCallbackQuery({ text: status === 200 ? CONTINUING : NOT_WAITING });
+  } else {
+    await runner.cancelTask(cb.taskId).catch(() => undefined);
+    await ctx.answerCallbackQuery({ text: 'עצרתי' });
+  }
+});
+
+// A reply to one of the agent's questions is the answer (any other message passes through).
+browserFeature.on('message:text', async (ctx, next) => {
+  const replyTo = ctx.message.reply_to_message;
+  if (!replyTo?.from?.is_bot || !runner.browserConfigured() || !owner(ctx.chat.id)) return next();
+  const status = await runner.reply(replyTo.message_id, ctx.message.text);
+  if (status === 404) return next();
+  await ctx.reply(status === 200 ? CONTINUING : NOT_WAITING);
+});
+
+/** Deliver runner events to Telegram; each is acked once sent, so a restart neither loses nor repeats them. */
+export async function deliverEvents(tg: Api): Promise<void> {
+  for (const e of await runner.events(0)) {
+    try {
+      const url = needsViewerLink(e.type) ? await runner.viewerLink() : undefined;
+      const m = eventMessage(e, url);
+      const sent = await tg.sendMessage(e.chatId, m.text, {
+        ...(m.keyboard ? { reply_markup: m.keyboard } : {}),
+        ...(m.forceReply ? { reply_markup: { force_reply: true, input_field_placeholder: 'תשובה' } } : {}),
+        link_preview_options: { is_disabled: true },
+      });
+      if (e.type === 'question') await runner.questionMessage(e.taskId, sent.message_id);
+    } catch (err) {
+      // A chat Telegram refuses (400/403) would block the queue forever: drop that event.
+      if (!(err instanceof GrammyError && (err.error_code === 400 || err.error_code === 403))) throw err;
+      console.error(`[browser] dropping event ${e.seq}: ${err.description}`);
+    }
+    await runner.ack(e.seq);
+  }
+}
+
+export function startBrowserEvents(tg: Api): void {
+  if (!runner.browserConfigured()) return;
+  let busy = false;
+  setInterval(async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      await deliverEvents(tg);
+    } catch (err) {
+      console.error('[browser] event delivery:', err instanceof Error ? err.message : err);
+    } finally {
+      busy = false;
+    }
+  }, POLL_MS).unref();
+}
