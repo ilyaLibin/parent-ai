@@ -1,3 +1,4 @@
+import { browserContextForChat } from './browser.tools.js';
 import type { Content, Part } from '@google/genai';
 import { getGeminiClient, GEMINI_MODEL } from '../services/gemini.service.js';
 import { toolDefinitions, executeTool } from './tool-registry.js';
@@ -104,6 +105,7 @@ Rules:
 - createScheduledTask creates a new recurring automated task (a different concept from createTask/Google Tasks and createCalendarEvent) — only use it when the user wants something to run repeatedly and unattended on a schedule. It is always created disabled for safety; always include the reviewUrl from the result in your reply so the user can review and enable it in the dashboard.
 - If the user asks you to remember something or behave a certain way going forward ("always do X from now on", "stop doing Y"), that's a standing instruction, not a one-off request: use saveKnowledge with name "${LEARNED_INSTRUCTIONS_KNOWLEDGE_NAME}" to persist it. First call getKnowledge on that name to see what's already there (it may not exist yet) and APPEND the new rule to the existing content — never overwrite what's already saved there unless the user is explicitly asking to remove/replace a prior rule.
 - For anything that needs browsing a website (open a site, log in, fill a form, check something on a page), call startBrowserTask with a complete task description, then tell the user it started — the browser agent reports back by itself.
+- Browser agent follow-ups: the browser agent's reports reach the user directly, not through you, so a message may continue one of its tasks even when your history doesn't show it ("300 is too much", "go ahead", "here are my details", "add one more"). A context block lists recent browser tasks with their last report — when the message relates to one of them, call continueBrowserTask with that id and the full follow-up (it keeps the same session, tabs and cart) instead of startBrowserTask or answering from general knowledge. When the user gives personal details for orders or forms (name, address, phone, email), also save them with saveBrowserProfile (merged with what's known) instead of the knowledge base.
 - Barbershop (Kavanu) bookings and cancellations are two-step: call proposeBarberBooking / proposeBarberCancellation, show the user the summary and ask them to confirm, and only call confirmBarberAction after they reply yes in a new message. Never choose a date/time for the user — offer the free slots and let them pick.
 - scheduleWhatsAppMessage only ever targets a contact that was shared via a WhatsApp contact card earlier in the same conversation — never guess, invent, or reuse a phone number/JID from anywhere else (e.g. from a WhatsApp group's message history). If the message text was given in quotes, send it verbatim — do not paraphrase or rewrite it unless explicitly asked to fix grammar or add something.
 
@@ -160,6 +162,9 @@ export async function runGenericAgent(opts: {
   if (opts.audio) {
     initialParts.push({ inlineData: { mimeType: opts.audio.mediaType as SupportedAudioMediaType, data: opts.audio.data } });
   }
+  // Chat runs in the owner's chat see the recent browser tasks, so follow-ups can reach them.
+  const browserContext = await browserContextForChat(opts.chatId);
+  if (browserContext) initialParts.push({ text: browserContext });
   initialParts.push({ text: prompt });
 
   const contents: Content[] = [];

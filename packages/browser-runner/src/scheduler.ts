@@ -77,6 +77,29 @@ export class Scheduler {
     return this.store.get(taskId)!;
   }
 
+  /**
+   * Any message the user sends to a task (a reply to one of its Telegram messages, or from the
+   * chat agent): answers a waiting task, and continues a finished one in the same Claude session
+   * (same memory, same browser state). Refused while the task is queued or running.
+   */
+  message(taskId: number, text: string): Task {
+    const t = this.mustGet(taskId);
+    if (t.status === 'waiting_user') return this.reply(taskId, text);
+    const stop = STOP_WORDS.has(text.trim().toLowerCase());
+    if (t.status === 'waiting_login') {
+      if (stop) return this.store.setStatus(taskId, 'cancelled');
+      this.store.setStatus(taskId, 'queued', { pendingInput: text });
+      this.kick();
+      return this.store.get(taskId)!;
+    }
+    if (t.status === 'queued' || t.status === 'running') throw new HttpError(409, 'the task is still working');
+    if (stop) return t; // already finished
+    if (!t.sessionId) throw new HttpError(409, 'this task has no Claude session to continue');
+    this.store.setStatus(taskId, 'queued', { pendingInput: text });
+    this.kick();
+    return this.store.get(taskId)!;
+  }
+
   loginDone(taskId: number): Task {
     const t = this.mustGet(taskId);
     if (t.status !== 'waiting_login') throw new HttpError(409, 'task is not waiting for a login');

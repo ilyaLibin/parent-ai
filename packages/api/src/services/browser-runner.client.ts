@@ -1,18 +1,50 @@
 // Client for the host-side browser runner (packages/browser-runner) — reached from the
 // container at BROWSER_RUNNER_URL with the shared BROWSER_RUNNER_TOKEN.
 
+export interface BrowserTaskSummary {
+  id: number;
+  status: string;
+  prompt: string;
+  result: string | null;
+  question: string | null;
+  updatedAt: number;
+}
+
 export function browserRunnerConfigured(): boolean {
   return !!process.env.BROWSER_RUNNER_URL && !!process.env.BROWSER_RUNNER_TOKEN;
 }
 
-export async function submitBrowserTask(chatId: string, prompt: string): Promise<{ id: number; status: string }> {
-  const res = await fetch(`${process.env.BROWSER_RUNNER_URL}/tasks`, {
-    method: 'POST',
+function call(path: string, init: { method?: string; body?: unknown; timeoutMs?: number } = {}): Promise<Response> {
+  return fetch(`${process.env.BROWSER_RUNNER_URL}${path}`, {
+    method: init.method ?? 'GET',
     headers: { authorization: `Bearer ${process.env.BROWSER_RUNNER_TOKEN}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ chatId, prompt }),
-    signal: AbortSignal.timeout(10_000),
+    ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+    signal: AbortSignal.timeout(init.timeoutMs ?? 10_000),
   });
+}
+
+async function ok(res: Response): Promise<Response> {
   if (!res.ok) throw new Error(`browser runner ${res.status}: ${await res.text()}`);
-  const t = (await res.json()) as { id: number; status: string };
+  return res;
+}
+
+export async function submitBrowserTask(chatId: string, prompt: string): Promise<{ id: number; status: string }> {
+  const t = (await (await ok(await call('/tasks', { method: 'POST', body: { chatId, prompt } }))).json()) as { id: number; status: string };
   return { id: t.id, status: t.status };
+}
+
+/** Tasks changed in the last `withinMs`, newest first. */
+export async function recentBrowserTasks(withinMs: number, limit: number, timeoutMs = 10_000): Promise<BrowserTaskSummary[]> {
+  const res = await ok(await call(`/tasks?recent=${withinMs}&limit=${limit}`, { timeoutMs }));
+  const { tasks } = (await res.json()) as { tasks: BrowserTaskSummary[] };
+  return tasks.map(({ id, status, prompt, result, question, updatedAt }) => ({ id, status, prompt, result, question, updatedAt }));
+}
+
+/** 200 sent (answers or continues the task), 409 still working, 404 no such task. */
+export async function messageBrowserTask(taskId: number, text: string): Promise<number> {
+  return (await call(`/tasks/${taskId}/messages`, { method: 'POST', body: { text } })).status;
+}
+
+export async function saveBrowserOwnerProfile(text: string): Promise<void> {
+  await ok(await call('/owner-profile', { method: 'PUT', body: { text } }));
 }

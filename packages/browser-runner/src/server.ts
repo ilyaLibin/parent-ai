@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
+import { writeFileSync, chmodSync } from 'node:fs';
 import type { Store } from './store.ts';
 import { HttpError, type Scheduler } from './scheduler.ts';
 
@@ -14,6 +15,8 @@ export interface ServerDeps {
   token: string;
   viewerBase: string;
   extra?: (req: http.IncomingMessage, res: http.ServerResponse) => boolean;
+  /** The owner's details file Claude's CLAUDE.md imports (~/browser-agent/OWNER.md). */
+  ownerProfilePath?: string;
 }
 
 function send(res: http.ServerResponse, status: number, body: unknown): void {
@@ -82,6 +85,11 @@ export function createServer(deps: ServerDeps): http.Server {
       return send(res, 201, scheduler.submit(str(body.chatId, 'chatId'), str(body.prompt, 'prompt')));
     }
     if (path === '/tasks' && method === 'GET') {
+      const recent = Number(url.searchParams.get('recent'));
+      if (recent > 0) {
+        const limit = Math.min(20, Math.max(1, Number(url.searchParams.get('limit')) || 5));
+        return send(res, 200, { tasks: store.recent(Date.now() - recent, limit) });
+      }
       return send(res, 200, { tasks: store.list({ active: url.searchParams.get('active') === '1' }) });
     }
     const m = path.match(/^\/tasks\/(\d+)(?:\/([a-z-]+))?$/);
@@ -95,18 +103,22 @@ export function createServer(deps: ServerDeps): http.Server {
       }
       if (method === 'POST' && action === 'done') return send(res, 200, scheduler.loginDone(id));
       if (method === 'POST' && action === 'cancel') return send(res, 200, scheduler.cancel(id));
-      if (method === 'POST' && action === 'question-message') {
+      if (method === 'POST' && (action === 'question-message' || action === 'message-ids')) {
         const body = await readJson(req);
         if (!store.get(id)) throw new HttpError(404, 'no such task');
-        store.setQuestionMessage(id, num(body.messageId, 'messageId'));
+        store.addTaskMessage(id, num(body.messageId, 'messageId'));
         return send(res, 200, { ok: true });
+      }
+      if (method === 'POST' && action === 'messages') {
+        const body = await readJson(req);
+        return send(res, 200, scheduler.message(id, str(body.text, 'text')));
       }
     }
     if (path === '/replies' && method === 'POST') {
       const body = await readJson(req);
-      const t = store.byQuestionMessage(num(body.messageId, 'messageId'));
-      if (!t) throw new HttpError(404, 'not a question message');
-      return send(res, 200, scheduler.reply(t.id, str(body.text, 'text')));
+      const t = store.byMessage(num(body.messageId, 'messageId'));
+      if (!t) throw new HttpError(404, 'not a browser task message');
+      return send(res, 200, scheduler.message(t.id, str(body.text, 'text')));
     }
     if (path === '/events' && method === 'GET') {
       return send(res, 200, { events: store.events(Number(url.searchParams.get('after') ?? 0) || 0) });
@@ -114,6 +126,15 @@ export function createServer(deps: ServerDeps): http.Server {
     if (path === '/events/ack' && method === 'POST') {
       const body = await readJson(req);
       store.ack(num(body.upTo, 'upTo'));
+      return send(res, 200, { ok: true });
+    }
+    if (path === '/owner-profile' && method === 'PUT') {
+      if (!deps.ownerProfilePath) throw new HttpError(404, 'not configured');
+      const body = await readJson(req);
+      const text = typeof body.text === 'string' ? body.text.trim() : '';
+      if (text.length > 4000) throw new HttpError(413, 'profile too long');
+      writeFileSync(deps.ownerProfilePath, `# Owner details (for forms and orders)\n\n${text}\n`, { mode: 0o600 });
+      chmodSync(deps.ownerProfilePath, 0o600);
       return send(res, 200, { ok: true });
     }
     if (path === '/viewer-links' && method === 'POST') {

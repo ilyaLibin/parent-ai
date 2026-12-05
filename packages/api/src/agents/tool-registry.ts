@@ -542,6 +542,11 @@ const toolImplementations: Record<string, (args: Record<string, unknown>, ctx: T
     const name = args.name as string;
     const content = args.content as string;
     const existing = getKnowledgeByName(name);
+    // The standing instructions are injected into every run: the agent may add to them, but
+    // only the user (dashboard) can remove or rewrite what is there.
+    if (existing && name === 'system_prompt' && !content.includes(existing.content.trim())) {
+      return { success: false, error: 'system_prompt is append-only: keep the existing content unchanged and add the new rule after it. To change or remove a rule, ask the user to edit it in the dashboard.' };
+    }
     if (existing) {
       const updated = updateKnowledgeById(existing.id, { content });
       return { success: true, id: updated!.id, name: updated!.name, action: 'updated' };

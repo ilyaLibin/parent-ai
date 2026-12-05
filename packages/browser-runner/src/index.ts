@@ -40,6 +40,7 @@ scheduler = new Scheduler(store, async (task, input) => {
 
 const server = createServer({
   store, scheduler, token: cfg.token, viewerBase: cfg.viewerBase,
+  ownerProfilePath: join(cfg.agentHome, 'OWNER.md'),
   extra: viewerHttp(fileURLToPath(new URL('../public/', import.meta.url))),
 });
 attachViewer(server, { store, scheduler, live });

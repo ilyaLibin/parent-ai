@@ -95,3 +95,29 @@ test('viewer tokens', () => {
   now += 60_001;
   assert.equal(s.checkViewerToken(tok), false);
 });
+
+test('any delivered message maps back to its task, old question ids too', () => {
+  const s = new Store(join(mkdtempSync(join(tmpdir(), 'br-')), 'r.db'));
+  const a = s.createTask('42', 'a');
+  const b = s.createTask('42', 'b');
+  s.addTaskMessage(a.id, 500);
+  s.addTaskMessage(a.id, 501);
+  s.setQuestionMessage(b.id, 600);
+  assert.equal(s.byMessage(501)?.id, a.id);
+  assert.equal(s.byMessage(600)?.id, b.id);
+  assert.equal(s.byMessage(999), null);
+});
+
+test('recent lists tasks updated since a time, newest first, limited', () => {
+  let now = 1000;
+  const s = new Store(join(mkdtempSync(join(tmpdir(), 'br-')), 'r.db'), () => now);
+  const a = s.createTask('42', 'old');
+  now = 5000;
+  const b = s.createTask('42', 'b');
+  const c = s.createTask('42', 'c');
+  now = 6000;
+  s.setStatus(b.id, 'done', { result: 'r' });
+  assert.deepEqual(s.recent(4000, 5).map((t) => t.id), [b.id, c.id]);
+  assert.deepEqual(s.recent(0, 1).map((t) => t.id), [b.id]);
+  assert.ok(!s.recent(4000, 5).some((t) => t.id === a.id));
+});

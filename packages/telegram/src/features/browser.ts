@@ -1,7 +1,7 @@
 import { Composer, GrammyError, InlineKeyboard, type Api, type Context } from 'grammy';
 import * as runner from '../browser-client.js';
 import { isOwnerChat } from '../ig-relogin.js';
-import { CONTINUING, NOT_WAITING, OPEN_BROWSER, dropOnSendError, eventMessage, needsViewerLink, parseCallback, replyAction, splitText } from '../browser-format.js';
+import { BUSY, CONTINUING, NOT_WAITING, OPEN_BROWSER, dropOnSendError, eventMessage, needsViewerLink, parseCallback, replyAction, splitText } from '../browser-format.js';
 
 // Browser agent (Claude Code + Chrome on the Mac mini): /web starts a task, /browser opens
 // the live browser, /webstop stops the running task. The runner's events (questions, login
@@ -51,14 +51,15 @@ browserFeature.on('callback_query:data', async (ctx, next) => {
   }
 });
 
-// A reply to one of the agent's questions is the answer (any other message passes through).
+// A reply to any of a task's messages (question, result, …) goes to that task: it answers a
+// question or continues the finished task in the same Claude session. Other messages pass through.
 browserFeature.on('message:text', async (ctx, next) => {
   const replyTo = ctx.message.reply_to_message;
   if (!replyTo?.from?.is_bot || !runner.browserConfigured() || !owner(ctx.chat.id)) return next();
   const status = await runner.reply(replyTo.message_id, ctx.message.text).catch((): 'error' => 'error');
   const action = replyAction(status);
   if (action === 'next') return next(); // not a browser question, or the runner is down
-  await ctx.reply(action === 'continuing' ? CONTINUING : NOT_WAITING);
+  await ctx.reply(action === 'continuing' ? CONTINUING : BUSY);
 });
 
 /** Deliver runner events to Telegram; each is acked once sent, so a restart neither loses nor repeats them. */
@@ -74,7 +75,6 @@ export async function deliverEvents(tg: Api): Promise<void> {
       const url = needsViewerLink(e.type) ? await runner.viewerLink() : undefined;
       const m = eventMessage(e, url);
       const parts = splitText(m.text);
-      let lastId = 0;
       for (const [i, part] of parts.entries()) {
         const last = i === parts.length - 1; // buttons / force-reply go on the last part
         const sent = await tg.sendMessage(e.chatId, part, {
@@ -82,9 +82,9 @@ export async function deliverEvents(tg: Api): Promise<void> {
           ...(last && m.forceReply ? { reply_markup: { force_reply: true, input_field_placeholder: 'תשובה' } } : {}),
           link_preview_options: { is_disabled: true },
         });
-        lastId = sent.message_id;
+        // every part maps back to the task, so a reply to any of them reaches it
+        await runner.taskMessage(e.taskId, sent.message_id);
       }
-      if (e.type === 'question') await runner.questionMessage(e.taskId, lastId);
     } catch (err) {
       // Only a chat Telegram will never accept is dropped; anything else is retried next tick.
       if (!(err instanceof GrammyError && dropOnSendError(err.error_code, err.description))) throw err;

@@ -23,6 +23,7 @@ export const STARTED = 'התחלתי לעבוד על זה בדפדפן — אע�
 export const EXPIRED = 'המשימה בוטלה — לא הגיעה תשובה תוך 24 שעות.';
 export const NOT_WAITING = 'המשימה כבר לא מחכה לתשובה';
 export const CONTINUING = 'ממשיך…';
+export const BUSY = 'המשימה עדיין עובדת — שלח שוב כשתסיים.';
 export const OPEN_BROWSER = 'פתח דפדפן';
 
 /** Events that need a fresh viewer link. */
@@ -82,7 +83,8 @@ export function dropOnSendError(code: number, description: string): boolean {
 }
 
 /** What to do with a reply, given the runner's answer (or 'error' when it can't be reached). */
-export function replyAction(status: number | 'error'): 'next' | 'continuing' | 'not_waiting' {
+/** A reply to a task's message: 200 continues it, 409 it is still working, else it is not a task message. */
+export function replyAction(status: number | 'error'): 'next' | 'continuing' | 'busy' {
   if (status === 'error' || status === 404) return 'next';
-  return status === 200 ? 'continuing' : 'not_waiting';
+  return status === 200 ? 'continuing' : 'busy';
 }

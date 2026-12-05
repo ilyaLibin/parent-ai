@@ -184,3 +184,45 @@ test('a wrap-up that runs out of turns too fails with a readable reason', async 
   assert.equal(store.get(a.id)!.status, 'failed');
   assert.equal(store.get(a.id)!.result, OUT_OF_TURNS);
 });
+
+test('a follow-up on a finished task resumes the same Claude session', async () => {
+  const { store, sched, calls } = harness();
+  const a = sched.submit('42', 'put two bottles in the cart');
+  calls[0].finish(ok('cart ready', 'sA'));
+  await tick();
+  assert.equal(store.get(a.id)!.status, 'done');
+  sched.message(a.id, 'here are my delivery details, continue');
+  assert.equal(calls.length, 2);
+  assert.deepEqual({ prompt: calls[1].input.prompt, resume: calls[1].input.resume }, { prompt: 'here are my delivery details, continue', resume: 'sA' });
+  assert.equal(store.get(a.id)!.status, 'running');
+  calls[1].finish(ok('order form filled', 'sA'));
+  await tick();
+  assert.equal(store.get(a.id)!.result, 'order form filled');
+  assert.equal(store.events(0).filter((e) => e.type === 'started').length, 1);
+});
+
+test('a follow-up on a waiting task answers it; on a running one it is refused', async () => {
+  const { store, sched, calls } = harness();
+  const a = sched.submit('42', 'a');
+  assert.throws(() => sched.message(a.id, 'x'), (e: any) => e.status === 409);
+  sched.ask(a.id, calls[0].input.secret, 'q?');
+  calls[0].finish(ok('w', 'sA'));
+  await tick();
+  sched.message(a.id, 'כן');
+  assert.equal(calls[1].input.prompt, 'כן');
+  assert.equal(store.get(a.id)!.status, 'running');
+});
+
+test('a stop word on a finished task does not resume it; a task without a session cannot continue', async () => {
+  const { store, sched, calls } = harness();
+  const a = sched.submit('42', 'a');
+  calls[0].finish(ok('done', 'sA'));
+  await tick();
+  assert.equal(sched.message(a.id, 'עצור').status, 'done');
+  assert.equal(calls.length, 1);
+  const b = sched.submit('42', 'b');
+  calls[1].finish({ kind: 'error', sessionId: null, reason: 'boom', auth: false });
+  await tick();
+  store.setStatus(b.id, 'failed', { sessionId: null });
+  assert.throws(() => sched.message(b.id, 'again'), (e: any) => e.status === 409);
+});

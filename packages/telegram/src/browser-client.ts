@@ -27,11 +27,11 @@ export const activeTasks = async () => (await json<{ tasks: BrowserTask[] }>(awa
 export const cancelTask = async (id: number) => json<BrowserTask>(await call(`/tasks/${id}/cancel`, 'POST'));
 export const events = async (after: number) => (await json<{ events: RunnerEvent[] }>(await call(`/events?after=${after}`))).events;
 export const ack = async (upTo: number) => void (await json(await call('/events/ack', 'POST', { upTo })));
-export const questionMessage = async (taskId: number, messageId: number) =>
-  void (await json(await call(`/tasks/${taskId}/question-message`, 'POST', { messageId })));
+export const taskMessage = async (taskId: number, messageId: number) =>
+  void (await json(await call(`/tasks/${taskId}/message-ids`, 'POST', { messageId })));
 export const viewerLink = async () => (await json<{ url: string }>(await call('/viewer-links', 'POST'))).url;
 
-/** 200 ok, 404 not a browser question, 409 the task no longer waits. */
+/** 200 continuing, 404 not a browser task message, 409 the task is still working. */
 export async function reply(messageId: number, text: string): Promise<number> {
   return (await call('/replies', 'POST', { messageId, text })).status;
 }

@@ -66,3 +66,35 @@ test('viewer link', async (t) => {
   assert.ok(url.startsWith('https://x.test/browser/?t='));
   assert.equal(s.store.checkViewerToken(tok), true);
 });
+
+test('a reply to any task message continues it; recent tasks; owner profile', async (t) => {
+  const { mkdtempSync, readFileSync, statSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'br-prof-'));
+  const h = harness();
+  const server = createServer({ store: h.store, scheduler: h.sched, token: 'T', viewerBase: 'https://x/', ownerProfilePath: join(dir, 'OWNER.md') });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = (path: string, init: RequestInit = {}) =>
+    fetch(base + path, { ...init, headers: { 'content-type': 'application/json', authorization: 'Bearer T' } });
+
+  const task = await (await call('/tasks', { method: 'POST', body: JSON.stringify({ chatId: '42', prompt: 'p' }) })).json();
+  h.calls[0].finish({ kind: 'finished', sessionId: 'sA', text: 'result' });
+  await new Promise((r) => setImmediate(r));
+  assert.equal((await call(`/tasks/${task.id}/message-ids`, { method: 'POST', body: JSON.stringify({ messageId: 700 }) })).status, 200);
+  const r = await call('/replies', { method: 'POST', body: JSON.stringify({ messageId: 700, text: 'continue' }) });
+  assert.equal(r.status, 200);
+  assert.equal(h.calls[1].input.resume, 'sA');
+
+  const m = await call(`/tasks/${task.id}/messages`, { method: 'POST', body: JSON.stringify({ text: 'more' }) });
+  assert.equal(m.status, 409); // running now
+
+  const recent = await (await call('/tasks?recent=3600000&limit=5')).json();
+  assert.deepEqual(recent.tasks.map((x: any) => x.id), [task.id]);
+
+  assert.equal((await call('/owner-profile', { method: 'PUT', body: JSON.stringify({ text: 'Name: Test' }) })).status, 200);
+  assert.match(readFileSync(join(dir, 'OWNER.md'), 'utf8'), /Name: Test/);
+  assert.equal(statSync(join(dir, 'OWNER.md')).mode & 0o777, 0o600);
+});

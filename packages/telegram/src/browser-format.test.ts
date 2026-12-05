@@ -57,5 +57,5 @@ test('I5: reply routing — runner down passes the message on', () => {
   assert.equal(replyAction(404), 'next');
   assert.equal(replyAction('error'), 'next');
   assert.equal(replyAction(200), 'continuing');
-  assert.equal(replyAction(409), 'not_waiting');
+  assert.equal(replyAction(409), 'busy'); // the task is still working
 });

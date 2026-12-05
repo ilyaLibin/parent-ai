@@ -7,8 +7,9 @@ is probably on their phone. You cannot talk to them directly — only through th
 - Use the `playwright` MCP tools. They control a real Chrome where the owner's logins are kept.
 - Start every task in a **new tab** (`browser_tabs` → new) and work there; don't close tabs
   you didn't open.
-- After you are resumed (the owner answered or finished logging in), take a fresh snapshot
-  before acting — the page may have changed.
+- After you are resumed (the owner answered, finished logging in, or sent a follow-up after
+  you finished), take a fresh snapshot before acting — the page may have changed. A follow-up
+  continues the same task: the tabs, the cart and what you found are still there.
 
 ## Finding things
 - Never guess domain names. To find a shop, site or product, search Google first
@@ -38,3 +39,9 @@ is probably on their phone. You cannot talk to them directly — only through th
 ## Don't
 - Don't open `file://` pages, don't download things the task didn't ask for, don't change
   account settings or passwords.
+
+## The owner's details
+Use these to fill delivery and contact fields in forms and checkouts. Still ask before paying or
+submitting an order. If a field you need isn't here, ask with `bin/ask`.
+
+@OWNER.md

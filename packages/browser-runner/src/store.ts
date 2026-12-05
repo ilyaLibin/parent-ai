@@ -72,6 +72,7 @@ export class Store {
         text TEXT NOT NULL, site TEXT, acked INTEGER NOT NULL DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS viewer_tokens (token TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS task_messages (message_id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL);
     `);
   }
 
@@ -125,6 +126,22 @@ export class Store {
 
   setQuestionMessage(id: number, messageId: number): void {
     this.db.prepare('UPDATE tasks SET question_message_id = ? WHERE id = ?').run(messageId, id);
+  }
+
+  /** A Telegram message the bot sent for this task (question, result, …): a reply to it goes to the task. */
+  addTaskMessage(taskId: number, messageId: number): void {
+    this.db.prepare('INSERT OR REPLACE INTO task_messages (message_id, task_id) VALUES (?, ?)').run(messageId, taskId);
+  }
+
+  byMessage(messageId: number): Task | null {
+    const r = this.db.prepare('SELECT task_id FROM task_messages WHERE message_id = ?').get(messageId) as { task_id: number } | undefined;
+    return r ? this.get(r.task_id) : this.byQuestionMessage(messageId);
+  }
+
+  /** Tasks changed since `sinceMs`, newest first. */
+  recent(sinceMs: number, limit: number): Task[] {
+    const rows = this.db.prepare('SELECT * FROM tasks WHERE updated_at >= ? ORDER BY updated_at DESC, id DESC LIMIT ?').all(sinceMs, limit);
+    return (rows as unknown as TaskRow[]).map(toTask);
   }
 
   byQuestionMessage(messageId: number): Task | null {
