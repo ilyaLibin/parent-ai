@@ -13,6 +13,8 @@ export interface RunInput {
   sessionId?: string;
   /** Per-run secret the helper commands must present. */
   secret: string;
+  /** Turn limit for this run (the wrap-up run gets a small one). */
+  maxTurns?: number;
 }
 
 export type Runner = (task: Task, input: RunInput) => Promise<RunOutcome>;
@@ -27,13 +29,19 @@ export class HttpError extends Error {
 
 export const LOGIN_DONE_NOTE = 'The user finished logging in.';
 export const AUTH_FAILED = 'החיבור של Claude פג — צריך להריץ claude setup-token במק מיני';
+/** Sent when a run hits its turn limit: one short resume to report what was found so far. */
+export const WRAP_UP =
+  'You ran out of steps for this task. Stop browsing now. In your final message, report what you found so far ' +
+  '(with links and prices you saw) and what is still missing, in the language of the task.';
+export const WRAP_UP_TURNS = 3;
+export const OUT_OF_TURNS = 'נגמרו לסוכן הצעדים לפני שסיים, ולא הצליח לסכם מה מצא.';
 const STOP_WORDS = new Set(['stop', 'עצור', 'בטל']);
 
 export class Scheduler {
   private store: Store;
   private run: Runner;
   /** The task whose claude process is alive right now (status may already be waiting_*). */
-  private current: { taskId: number; secret: string } | null = null;
+  private current: { taskId: number; secret: string; wrapUp: boolean } | null = null;
   private kill: (() => void) | null = null;
 
   constructor(store: Store, run: Runner) {
@@ -111,12 +119,14 @@ export class Scheduler {
     if (!t) return;
     const secret = randomBytes(16).toString('hex');
     const sessionId = t.sessionId ?? randomUUID();
+    const wrapUp = !!t.sessionId && t.pendingInput === WRAP_UP;
     const input: RunInput = {
       prompt: t.pendingInput ?? t.prompt,
       ...(t.sessionId ? { resume: t.sessionId } : { sessionId }),
       secret,
+      ...(wrapUp ? { maxTurns: WRAP_UP_TURNS } : {}),
     };
-    this.current = { taskId: t.id, secret };
+    this.current = { taskId: t.id, secret, wrapUp };
     this.store.setStatus(t.id, 'running', { pendingInput: null, sessionId });
     if (!t.sessionId) this.store.addEvent({ taskId: t.id, chatId: t.chatId, type: 'started', text: t.prompt });
     this.run(t, input)
@@ -125,6 +135,7 @@ export class Scheduler {
   }
 
   private finish(taskId: number, outcome: RunOutcome): void {
+    const wasWrapUp = this.current?.wrapUp ?? false;
     this.current = null;
     this.kill = null;
     const t = this.store.get(taskId);
@@ -135,13 +146,15 @@ export class Scheduler {
       const waiting = t.status === 'waiting_user' || t.status === 'waiting_login';
       if (waiting && sessionId) {
         this.store.setStatus(taskId, t.status, { sessionId }); // keep waiting; resume needs the id
+      } else if (outcome.kind === 'error' && outcome.maxTurns && !waiting && sessionId && !wasWrapUp) {
+        this.store.setStatus(taskId, 'queued', { sessionId, pendingInput: WRAP_UP }); // kick() below resumes it
       } else if (outcome.kind === 'finished' && !waiting) {
         const text = outcome.text || 'סיימתי.';
         this.store.setStatus(taskId, 'done', { sessionId, result: text });
         this.store.addEvent({ taskId, chatId: t.chatId, type: 'result', text });
       } else {
         const reason = outcome.kind === 'error'
-          ? (outcome.auth ? AUTH_FAILED : outcome.reason)
+          ? (outcome.auth ? AUTH_FAILED : outcome.maxTurns ? OUT_OF_TURNS : outcome.reason)
           : 'the Claude session id was lost, cannot continue';
         this.store.setStatus(taskId, 'failed', { sessionId, result: reason });
         this.store.addEvent({ taskId, chatId: t.chatId, type: 'failed', text: reason });

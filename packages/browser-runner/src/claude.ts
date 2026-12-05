@@ -6,11 +6,12 @@ import { join } from 'node:path';
 // (CLAUDE_CODE_OAUTH_TOKEN). The child sees only the env it needs.
 
 export const RUN_TIMEOUT_MS = 20 * 60_000;
+export const MAX_TURNS = 100;
 const HELPERS = ['ask', 'need-login', 'notify'];
 
 export type RunOutcome =
   | { kind: 'finished'; sessionId: string; text: string }
-  | { kind: 'error'; sessionId: string | null; reason: string; auth: boolean };
+  | { kind: 'error'; sessionId: string | null; reason: string; auth: boolean; maxTurns?: boolean };
 
 export type Spawner = (
   args: string[],
@@ -19,12 +20,12 @@ export type Spawner = (
   timeoutMs: number,
 ) => Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>;
 
-export function claudeArgs(opts: { prompt: string; resume?: string; sessionId?: string }): string[] {
+export function claudeArgs(opts: { prompt: string; resume?: string; sessionId?: string; maxTurns?: number }): string[] {
   const helperRules = HELPERS.flatMap((h) => [`Bash(bin/${h}:*)`, `Bash(./bin/${h}:*)`]);
   return [
     '-p', opts.prompt,
     '--output-format', 'json',
-    '--max-turns', '60',
+    '--max-turns', String(opts.maxTurns ?? MAX_TURNS),
     '--mcp-config', '.mcp.json',
     '--strict-mcp-config',
     // Built-in tools: only Bash, and only the helper commands are allowed — no Read/Glob/Grep/Task.
@@ -62,12 +63,13 @@ export function parseOutcome(code: number | null, stdout: string, stderr: string
   }
   const reason = tail(json?.result || json?.subtype || stderr || stdout || `exit ${code}`);
   const auth = AUTH_RE.test(`${json?.result ?? ''}\n${stderr}`);
+  if (json?.subtype === 'error_max_turns') return { kind: 'error', sessionId, reason, auth, maxTurns: true };
   return { kind: 'error', sessionId, reason, auth };
 }
 
 export async function runClaude(
   spawner: Spawner,
-  opts: { prompt: string; resume?: string; sessionId?: string; taskId: number; secret: string; workspace: string; localUrl: string; oauthToken: string },
+  opts: { prompt: string; resume?: string; sessionId?: string; maxTurns?: number; taskId: number; secret: string; workspace: string; localUrl: string; oauthToken: string },
 ): Promise<RunOutcome> {
   const env: Record<string, string> = {
     CLAUDE_CODE_OAUTH_TOKEN: opts.oauthToken,

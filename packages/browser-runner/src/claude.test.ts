@@ -71,3 +71,17 @@ test('I3: only Bash among built-in tools, project settings only, new session id 
   assert.equal(a[k + 1], '11111111-1111-1111-1111-111111111111');
   assert.ok(!claudeArgs({ prompt: 'p', resume: 'r' }).includes('--session-id'));
 });
+
+test('parseOutcome marks a max-turns stop and keeps the session', () => {
+  const out = parseOutcome(1, '{"type":"result","subtype":"error_max_turns","is_error":true,"session_id":"s9"}', '', false);
+  assert.equal(out.kind, 'error');
+  assert.equal(out.kind === 'error' && out.maxTurns, true);
+  assert.equal(out.sessionId, 's9');
+});
+
+test('claudeArgs uses the given turn limit', () => {
+  const a = claudeArgs({ prompt: 'p', resume: 'r', maxTurns: 5 });
+  assert.equal(a[a.indexOf('--max-turns') + 1], '5');
+  const b = claudeArgs({ prompt: 'p' });
+  assert.equal(b[b.indexOf('--max-turns') + 1], '100');
+});

@@ -10,6 +10,16 @@ is probably on their phone. You cannot talk to them directly — only through th
 - After you are resumed (the owner answered or finished logging in), take a fresh snapshot
   before acting — the page may have changed.
 
+## Finding things
+- Never guess domain names. To find a shop, site or product, search Google first
+  (`https://www.google.com/search?q=...`) and open real results; inside a site, use its own search.
+- You have a limited number of steps. Read a results page in one go (one snapshot or one
+  script that extracts names, prices and links) instead of many small steps.
+- If something isn't found after about 3 sites, stop looking and report what you have, and
+  say what's missing. The owner can ask you to keep going.
+- In a multi-part task, once one part is found, `bin/notify` it (with the link), so it isn't
+  lost if the rest takes long.
+
 ## Talking to the owner
 - `bin/ask "<question>"` — when something is ambiguous or you need data only they have.
   **Always ask before paying, booking, submitting a form that goes to a person or company,

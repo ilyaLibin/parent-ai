@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { RunOutcome } from './claude.ts';
 import { harness } from './test-harness.ts';
+import { WRAP_UP, WRAP_UP_TURNS, OUT_OF_TURNS } from './scheduler.ts';
 
 const tick = () => new Promise((r) => setImmediate(r));
 const ok = (text = 'done', sessionId = 's1'): RunOutcome => ({ kind: 'finished', sessionId, text });
@@ -152,4 +153,34 @@ test('I7: a helper call after cancel does not revive the task', async () => {
   await tick();
   assert.equal(store.get(a.id)!.status, 'cancelled');
   assert.ok(!store.events(0).some((e) => e.type === 'question'));
+});
+
+const maxTurns = (sessionId = 'sM'): RunOutcome => ({ kind: 'error', sessionId, reason: 'error_max_turns', auth: false, maxTurns: true });
+
+test('running out of turns resumes once to report what was found', async () => {
+  const { store, sched, calls } = harness();
+  const a = sched.submit('42', 'find two bottles');
+  calls[0].finish(maxTurns('sM'));
+  await tick();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].input.resume, 'sM');
+  assert.equal(calls[1].input.prompt, WRAP_UP);
+  assert.equal(calls[1].input.maxTurns, WRAP_UP_TURNS);
+  calls[1].finish(ok('מצאתי רק את הג׳ין', 'sM'));
+  await tick();
+  assert.equal(store.get(a.id)!.status, 'done');
+  assert.equal(store.get(a.id)!.result, 'מצאתי רק את הג׳ין');
+  assert.ok(!store.events(0).some((e) => e.type === 'failed'));
+});
+
+test('a wrap-up that runs out of turns too fails with a readable reason', async () => {
+  const { store, sched, calls } = harness();
+  const a = sched.submit('42', 'x');
+  calls[0].finish(maxTurns());
+  await tick();
+  calls[1].finish(maxTurns());
+  await tick();
+  assert.equal(calls.length, 2);
+  assert.equal(store.get(a.id)!.status, 'failed');
+  assert.equal(store.get(a.id)!.result, OUT_OF_TURNS);
 });
