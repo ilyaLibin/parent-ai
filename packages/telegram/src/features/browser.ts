@@ -21,12 +21,7 @@ browserFeature.command('web', async (ctx, next) => {
   if (t.status === 'queued') await ctx.reply('נכנס לתור — משימה אחרת רצה עכשיו.');
 });
 
-/** Reply with a fresh live-browser link (also used by the quick "דפדפן" button). */
-export async function sendBrowserLink(ctx: Context): Promise<void> {
-  if (!runner.browserConfigured()) {
-    await ctx.reply('סוכן הדפדפן לא מוגדר.');
-    return;
-  }
+async function sendBrowserLink(ctx: Context): Promise<void> {
   const url = await runner.viewerLink();
   await ctx.reply('הדפדפן של הסוכן (הקישור תקף 24 שעות):', { reply_markup: new InlineKeyboard().url(OPEN_BROWSER, url) });
 }

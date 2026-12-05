@@ -10,7 +10,6 @@ import { browserFeature, startBrowserEvents } from './features/browser.js';
 import { quickFeature } from './features/quick.js';
 import { botCommands } from './quick-actions.js';
 import { startPendingReels } from './features/pending.js';
-import { feedUrl } from './feed-url.js';
 
 const token = process.env.TELEGRAM_BOT_TOKEN;
 if (!token) {
@@ -28,7 +27,7 @@ bot.use(checklistFeature);
 // handler, since an answer to the agent may be a code too
 bot.use(browserFeature);
 
-// Quick buttons (kids updates, reminders, Harel, browser) and /menu
+// Quick commands (kids updates, reminders, Harel)
 bot.use(quickFeature);
 
 // Instagram login codes, then reel links → recipe import (both before the free-text chat feature)
@@ -42,14 +41,12 @@ bot.use(chatFeature);
 // Register commands for Telegram autocomplete
 bot.api.setMyCommands(botCommands()).catch((err) => console.error('[bot] setMyCommands failed:', err));
 
-// The recipe feed one tap away, next to the message box.
-const recipeFeedUrl = feedUrl();
-// Set for the user's chat: Telegram accepts a web_app default menu button but keeps
-// reporting (and showing) "commands", while the per-chat button takes effect.
+// The menu button next to the message box shows the command list (the recipe feed is /recipes).
+// Set per chat: it replaces the earlier per-chat "מתכונים" web_app button.
 const menuChatId = Number(process.env.TELEGRAM_CHAT_ID);
-if (recipeFeedUrl && menuChatId) {
+if (menuChatId) {
   bot.api
-    .setChatMenuButton({ chat_id: menuChatId, menu_button: { type: 'web_app', text: '🍽 מתכונים', web_app: { url: recipeFeedUrl } } })
+    .setChatMenuButton({ chat_id: menuChatId, menu_button: { type: 'commands' } })
     .catch((err) => console.error('[bot] setChatMenuButton failed:', err));
 }
 
