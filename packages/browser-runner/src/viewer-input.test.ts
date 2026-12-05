@@ -1,0 +1,45 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { toCdp } from './viewer-input.ts';
+import { chromeArgs } from './chrome.ts';
+
+test('toCdp tap scales', () => {
+  const calls = toCdp({ t: 'tap', x: 10, y: 20 }, 2);
+  assert.deepEqual(calls.map((c) => c.method), ['Input.dispatchMouseEvent', 'Input.dispatchMouseEvent']);
+  assert.deepEqual(calls.map((c) => (c.params as any).type), ['mousePressed', 'mouseReleased']);
+  for (const c of calls) {
+    assert.equal((c.params as any).x, 20);
+    assert.equal((c.params as any).y, 40);
+    assert.equal((c.params as any).button, 'left');
+    assert.equal((c.params as any).clickCount, 1);
+  }
+});
+
+test('toCdp hebrew text', () => {
+  assert.deepEqual(toCdp({ t: 'text', text: 'שלום' }, 1), [{ method: 'Input.insertText', params: { text: 'שלום' } }]);
+});
+
+test('toCdp enter', () => {
+  const calls = toCdp({ t: 'key', key: 'Enter' }, 1);
+  assert.deepEqual(calls.map((c) => (c.params as any).type), ['keyDown', 'keyUp']);
+  assert.ok(calls.every((c) => (c.params as any).windowsVirtualKeyCode === 13 && c.method === 'Input.dispatchKeyEvent'));
+  assert.equal((calls[0].params as any).text, '\r');
+});
+
+test('toCdp scroll and back', () => {
+  const [wheel] = toCdp({ t: 'scroll', dx: 0, dy: 120, x: 5, y: 6 }, 1);
+  assert.deepEqual(wheel, { method: 'Input.dispatchMouseEvent', params: { type: 'mouseWheel', x: 5, y: 6, deltaX: 0, deltaY: 120 } });
+  assert.equal(toCdp({ t: 'back' }, 1)[0].method, 'Runtime.evaluate');
+});
+
+test('toCdp ignores non-input messages', () => {
+  assert.deepEqual(toCdp({ t: 'done' }, 1), []);
+  assert.deepEqual(toCdp({ t: 'size', w: 1, h: 1, dpr: 1 }, 1), []);
+});
+
+test('chromeArgs binds loopback and uses the agent profile', () => {
+  const a = chromeArgs('/Users/u');
+  assert.ok(a.includes('--remote-debugging-address=127.0.0.1'));
+  assert.ok(a.includes('--remote-debugging-port=9222'));
+  assert.ok(a.includes('--user-data-dir=/Users/u/browser-agent/chrome-profile'));
+});

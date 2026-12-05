@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="he">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#111">
+<title>Browser</title>
+<style>
+  :root { --bg:#111; --bar:#1c1c1e; --fg:#f2f2f7; --mute:#8e8e93; --accent:#30d158; --warn:#ff9f0a; --stop:#ff453a; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:15px -apple-system, system-ui, sans-serif; overflow:hidden; overscroll-behavior:none; }
+  body { display:flex; flex-direction:column; height:100dvh; padding-top:env(safe-area-inset-top); }
+  #tabs { display:flex; gap:6px; overflow-x:auto; padding:6px 8px; background:var(--bar); flex:none; scrollbar-width:none; }
+  #tabs:empty { display:none; }
+  .tab { flex:none; max-width:46vw; padding:5px 10px; border-radius:8px; background:#2c2c2e; color:var(--mute); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:13px; border:0; }
+  .tab.on { background:#3a3a3c; color:var(--fg); }
+  #banner { flex:none; padding:7px 12px; font-size:14px; text-align:center; direction:rtl; display:none; }
+  #banner.show { display:block; }
+  #banner.watch { background:#2c2c2e; color:var(--mute); }
+  #banner.login { background:#0a3d1f; color:#b8f5cc; }
+  #banner.err { background:#3d0a0a; color:#ffb4ae; }
+  #stage { flex:1; position:relative; overflow:hidden; touch-action:none; }
+  #screen { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; user-select:none; -webkit-user-drag:none; }
+  #stage.readonly #screen { opacity:.92; }
+  #actions { flex:none; display:flex; gap:8px; padding:8px; background:var(--bar); }
+  #actions button.big { flex:1; height:44px; border-radius:10px; border:0; font-size:16px; font-weight:600; color:#000; display:none; }
+  #done { background:var(--accent); }
+  #stop { background:var(--stop); color:#fff !important; }
+  #actions button.big.show { display:block; }
+  #actions:not(:has(.show)) { display:none; }
+  form { flex:none; display:flex; gap:6px; align-items:center; padding:8px; padding-bottom:calc(8px + env(safe-area-inset-bottom)); background:var(--bar); }
+  form.off { opacity:.4; pointer-events:none; }
+  #text { flex:1; min-width:0; height:38px; border-radius:9px; border:0; padding:0 10px; background:#2c2c2e; color:var(--fg); font-size:16px; }
+  .icon { flex:none; width:38px; height:38px; border-radius:9px; border:0; background:#2c2c2e; color:var(--fg); display:grid; place-items:center; padding:0; }
+  .icon svg { width:20px; height:20px; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+</style>
+</head>
+<body>
+  <div id="tabs"></div>
+  <div id="banner"></div>
+  <div id="stage"><img id="screen" alt=""></div>
+  <div id="actions">
+    <button id="done" class="big" type="button">סיימתי — המשך</button>
+    <button id="stop" class="big" type="button">עצור ותן לי</button>
+  </div>
+  <form id="bar" autocomplete="off">
+    <button class="icon" type="button" id="back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+    <input id="text" placeholder="הקלד ושלח לשדה המסומן" enterkeyhint="send" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <button class="icon" type="submit" aria-label="Send text"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+    <button class="icon" type="button" id="bksp" aria-label="Backspace"><svg viewBox="0 0 24 24"><path d="M21 5H9l-6 7 6 7h12z"/><path d="M17 9l-6 6M11 9l6 6"/></svg></button>
+    <button class="icon" type="button" id="enter" aria-label="Enter"><svg viewBox="0 0 24 24"><path d="M20 5v7a3 3 0 0 1-3 3H5"/><path d="M9 11l-4 4 4 4"/></svg></button>
+  </form>
+<script>
+(() => {
+  const token = new URLSearchParams(location.search).get('t') || '';
+  const $ = (id) => document.getElementById(id);
+  const stage = $('stage'), img = $('screen'), banner = $('banner'), form = $('bar'), text = $('text');
+  let ws = null, opened = false, frame = { w: 0, h: 0 }, mode = { input: false };
+  let lastSize = '';
+
+  function show(kind, msg) {
+    banner.className = msg ? 'show ' + kind : '';
+    banner.textContent = msg || '';
+  }
+  const send = (m) => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
+
+  function sendSize() {
+    const r = stage.getBoundingClientRect();
+    const s = { t: 'size', w: Math.round(r.width), h: Math.round(r.height), dpr: window.devicePixelRatio || 1 };
+    const key = JSON.stringify(s);
+    if (key !== lastSize) { lastSize = key; send(s); }
+  }
+  let sizeTimer;
+  const queueSize = () => { clearTimeout(sizeTimer); sizeTimer = setTimeout(sendSize, 250); };
+  window.addEventListener('resize', queueSize);
+  window.visualViewport && visualViewport.addEventListener('resize', queueSize);
+
+  function applyMode(m) {
+    mode = m;
+    stage.classList.toggle('readonly', !m.input);
+    form.classList.toggle('off', !m.input);
+    $('done').classList.toggle('show', !!m.waitingLogin && m.input);
+    $('stop').classList.toggle('show', !!m.running);
+    if (m.running) show('watch', 'Claude עובד עכשיו — צפייה בלבד');
+    else if (m.waitingLogin) show('login', 'התחבר באתר, ואז לחץ "סיימתי"' + (m.site ? ' — ' + m.site : ''));
+    else show('', '');
+  }
+
+  function renderTabs(t) {
+    const box = $('tabs');
+    box.innerHTML = '';
+    if (!t.tabs || t.tabs.length < 2) return;
+    for (const tab of t.tabs) {
+      const b = document.createElement('button');
+      b.className = 'tab' + (tab.id === t.active ? ' on' : '');
+      b.textContent = tab.title || tab.url || 'tab';
+      b.onclick = () => send({ t: 'tab', targetId: tab.id });
+      box.appendChild(b);
+    }
+  }
+
+  function connect() {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const base = location.pathname.replace(/[^/]*$/, '');
+    ws = new WebSocket(proto + '//' + location.host + base + 'ws?t=' + encodeURIComponent(token));
+    ws.onopen = () => { opened = true; lastSize = ''; sendSize(); };
+    ws.onmessage = (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.t === 'frame') { frame = { w: m.w, h: m.h }; img.src = 'data:image/jpeg;base64,' + m.data; }
+      else if (m.t === 'mode') applyMode(m);
+      else if (m.t === 'tabs') renderTabs(m);
+      else if (m.t === 'error') show('err', m.message);
+    };
+    ws.onclose = () => {
+      if (!opened) { show('err', 'הקישור פג או שהשרת לא זמין — שלח /browser בטלגרם לקישור חדש'); setTimeout(connect, 5000); return; }
+      opened = false;
+      show('err', 'החיבור נותק — מתחבר מחדש…');
+      setTimeout(connect, 2000);
+    };
+  }
+
+  // Map a point on the stage to page CSS pixels (the image is letterboxed by object-fit).
+  function toPage(clientX, clientY) {
+    if (!frame.w) return null;
+    const r = stage.getBoundingClientRect();
+    const scale = Math.min(r.width / frame.w, r.height / frame.h);
+    const ox = (r.width - frame.w * scale) / 2, oy = (r.height - frame.h * scale) / 2;
+    const x = (clientX - r.left - ox) / scale, y = (clientY - r.top - oy) / scale;
+    if (x < 0 || y < 0 || x > frame.w || y > frame.h) return null;
+    return { x: Math.round(x), y: Math.round(y) };
+  }
+
+  // Touch: a short touch without movement is a tap; a drag scrolls the page.
+  let start = null, lastY = 0, lastX = 0, moved = false;
+  stage.addEventListener('pointerdown', (e) => {
+    start = { x: e.clientX, y: e.clientY, at: Date.now() }; lastX = e.clientX; lastY = e.clientY; moved = false;
+    stage.setPointerCapture(e.pointerId);
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (!start || !mode.input) return;
+    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) moved = true;
+    if (!moved) return;
+    const p = toPage(start.x, start.y);
+    const r = stage.getBoundingClientRect();
+    const scale = frame.w ? Math.min(r.width / frame.w, r.height / frame.h) : 1;
+    const dx = (lastX - e.clientX) / scale, dy = (lastY - e.clientY) / scale;
+    lastX = e.clientX; lastY = e.clientY;
+    if (p && (dx || dy)) send({ t: 'scroll', dx, dy, x: p.x, y: p.y });
+  });
+  stage.addEventListener('pointerup', (e) => {
+    if (start && !moved && mode.input) {
+      const p = toPage(e.clientX, e.clientY);
+      if (p) send({ t: 'tap', x: p.x, y: p.y });
+    }
+    start = null;
+  });
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (text.value) send({ t: 'text', text: text.value });
+    text.value = '';
+  });
+  $('enter').onclick = () => send({ t: 'key', key: 'Enter' });
+  $('bksp').onclick = () => send({ t: 'key', key: 'Backspace' });
+  $('back').onclick = () => send({ t: 'back' });
+  $('done').onclick = () => send({ t: 'done' });
+  $('stop').onclick = () => { if (confirm('לעצור את המשימה ולקחת שליטה?')) send({ t: 'stop' }); };
+
+  connect();
+})();
+</script>
+</body>
+</html>
