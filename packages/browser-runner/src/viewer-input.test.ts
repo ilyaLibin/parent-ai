@@ -37,6 +37,37 @@ test('toCdp ignores non-input messages', () => {
   assert.deepEqual(toCdp({ t: 'size', w: 1, h: 1, dpr: 1 }, 1), []);
 });
 
+test('toCdp desktop mouse: move with a held button, press with click count and modifiers', () => {
+  const [move] = toCdp({ t: 'mouse', kind: 'move', x: 10, y: 20, button: 'left', buttons: 1, clicks: 0, mods: 0 }, 1);
+  assert.deepEqual(move, { method: 'Input.dispatchMouseEvent', params: { type: 'mouseMoved', x: 10, y: 20, button: 'left', buttons: 1, clickCount: 0, modifiers: 0 } });
+  const [down] = toCdp({ t: 'mouse', kind: 'down', x: 1, y: 2, button: 'right', buttons: 2, clicks: 2, mods: 8 }, 1);
+  assert.equal((down.params as any).type, 'mousePressed');
+  assert.equal((down.params as any).button, 'right');
+  assert.equal((down.params as any).clickCount, 2);
+  assert.equal((down.params as any).modifiers, 8);
+  assert.equal((toCdp({ t: 'mouse', kind: 'up', x: 1, y: 2, button: 'left', buttons: 0, clicks: 1, mods: 0 }, 1)[0].params as any).type, 'mouseReleased');
+});
+
+test('toCdp named keys without text use rawKeyDown and carry modifiers', () => {
+  const calls = toCdp({ t: 'key', key: 'ArrowLeft', mods: 8 }, 1);
+  assert.deepEqual(calls.map((c) => (c.params as any).type), ['rawKeyDown', 'keyUp']);
+  assert.ok(calls.every((c) => (c.params as any).windowsVirtualKeyCode === 37 && (c.params as any).modifiers === 8));
+  assert.equal((toCdp({ t: 'key', key: 'Backspace' }, 1)[0].params as any).type, 'rawKeyDown');
+  assert.deepEqual(toCdp({ t: 'key', key: 'F13' as any }, 1), []);
+});
+
+test('toCdp editing shortcuts become Chrome editing commands', () => {
+  const [down] = toCdp({ t: 'shortcut', name: 'selectAll' }, 1);
+  assert.equal(down.method, 'Input.dispatchKeyEvent');
+  assert.deepEqual((down.params as any).commands, ['selectAll']);
+  assert.equal((down.params as any).modifiers, 4);
+  assert.deepEqual(toCdp({ t: 'shortcut', name: 'rm -rf' as any }, 1), []);
+});
+
+test('toCdp reload', () => {
+  assert.deepEqual(toCdp({ t: 'reload' }, 1), [{ method: 'Page.reload', params: {} }]);
+});
+
 test('chromeArgs binds loopback and uses the agent profile', () => {
   const a = chromeArgs('/Users/u');
   assert.ok(a.includes('--remote-debugging-address=127.0.0.1'));

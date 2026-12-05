@@ -10,8 +10,17 @@
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:15px -apple-system, system-ui, sans-serif; overflow:hidden; overscroll-behavior:none; }
   body { display:flex; flex-direction:column; height:100dvh; padding-top:env(safe-area-inset-top); }
-  #tabs { display:flex; gap:6px; overflow-x:auto; padding:6px 8px; background:var(--bar); flex:none; scrollbar-width:none; }
-  #tabs:empty { display:none; }
+  #top { display:flex; align-items:center; gap:6px; padding:6px 8px; background:var(--bar); flex:none; }
+  #top:not(:has(.tab)) { display:none; }
+  #nav { display:none; gap:6px; flex:none; }
+  #tabs { display:flex; gap:6px; overflow-x:auto; flex:1; min-width:0; scrollbar-width:none; }
+  body.desktop #top { display:flex; }
+  body.desktop #nav { display:flex; }
+  body.desktop #bar { display:none; }
+  body.desktop #actions { padding:0; background:none; }
+  body.desktop #actions button.big { flex:none; height:32px; padding:0 14px; font-size:14px; }
+  body.desktop #stage { cursor:default; }
+  body.desktop #stage:focus { outline:none; }
   .tab { flex:none; max-width:46vw; padding:5px 10px; border-radius:8px; background:#2c2c2e; color:var(--mute); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:13px; border:0; }
   .tab.on { background:#3a3a3c; color:var(--fg); }
   #banner { flex:none; padding:7px 12px; font-size:14px; text-align:center; direction:rtl; display:none; }
@@ -32,13 +41,20 @@
   form.off { opacity:.4; pointer-events:none; }
   #text { flex:1; min-width:0; height:38px; border-radius:9px; border:0; padding:0 10px; background:#2c2c2e; color:var(--fg); font-size:16px; }
   .icon { flex:none; width:38px; height:38px; border-radius:9px; border:0; background:#2c2c2e; color:var(--fg); display:grid; place-items:center; padding:0; }
+  #nav .icon { width:32px; height:32px; }
   .icon svg { width:20px; height:20px; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
 </style>
 </head>
 <body>
-  <div id="tabs"></div>
+  <div id="top">
+    <div id="nav">
+      <button class="icon" type="button" id="dback" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+      <button class="icon" type="button" id="reload" aria-label="Reload"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
+    </div>
+    <div id="tabs"></div>
+  </div>
   <div id="banner"></div>
-  <div id="stage"><img id="screen" alt=""></div>
+  <div id="stage" tabindex="0"><img id="screen" alt="" draggable="false"></div>
   <div id="actions">
     <button id="done" class="big" type="button">סיימתי — המשך</button>
     <button id="stop" class="big" type="button">עצור ותן לי</button>
@@ -57,6 +73,13 @@
   const stage = $('stage'), img = $('screen'), banner = $('banner'), form = $('bar'), text = $('text');
   let ws = null, opened = false, frame = { w: 0, h: 0 }, mode = { input: false };
   let lastSize = '';
+  // A mouse and no touch screen: a desktop. The page is then shown as a desktop browser at the
+  // window's size, with mouse and keyboard going straight to it.
+  const desktop = matchMedia('(hover: hover) and (pointer: fine)').matches;
+  if (desktop) {
+    document.body.classList.add('desktop');
+    $('top').appendChild($('actions')); // Done / Stop sit in the top bar
+  }
 
   function show(kind, msg) {
     banner.className = msg ? 'show ' + kind : '';
@@ -66,7 +89,7 @@
 
   function sendSize() {
     const r = stage.getBoundingClientRect();
-    const s = { t: 'size', w: Math.round(r.width), h: Math.round(r.height), dpr: window.devicePixelRatio || 1 };
+    const s = { t: 'size', w: Math.round(r.width), h: Math.round(r.height), dpr: window.devicePixelRatio || 1, mobile: !desktop };
     const key = JSON.stringify(s);
     if (key !== lastSize) { lastSize = key; send(s); }
   }
@@ -74,6 +97,8 @@
   const queueSize = () => { clearTimeout(sizeTimer); sizeTimer = setTimeout(sendSize, 250); };
   window.addEventListener('resize', queueSize);
   window.visualViewport && visualViewport.addEventListener('resize', queueSize);
+  // Coming back to this window makes it the one the page is sized for again.
+  window.addEventListener('focus', () => { lastSize = ''; sendSize(); });
 
   function applyMode(m) {
     mode = m;
@@ -130,13 +155,76 @@
     return { x: Math.round(x), y: Math.round(y) };
   }
 
+  // Desktop mouse: moves (hover, drag-select), presses with click count, the wheel, no local menu.
+  const mods = (e) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
+  const BUTTONS = ['left', 'middle', 'right'];
+  const held = (b) => (b & 1 ? 'left' : b & 2 ? 'right' : b & 4 ? 'middle' : 'none');
+  const isMouse = (e) => desktop && e.pointerType === 'mouse';
+  let pendingMove = null;
+  function mouse(kind, e, button) {
+    if (!mode.input) return;
+    const p = toPage(e.clientX, e.clientY);
+    if (!p) return;
+    send({ t: 'mouse', kind, x: p.x, y: p.y, button, buttons: e.buttons, clicks: kind === 'move' ? 0 : (e.detail || 1), mods: mods(e) });
+  }
+  stage.addEventListener('wheel', (e) => {
+    if (!desktop) return;
+    e.preventDefault();
+    if (!mode.input) return;
+    const p = toPage(e.clientX, e.clientY);
+    const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
+    if (p) send({ t: 'scroll', dx: e.deltaX * k, dy: e.deltaY * k, x: p.x, y: p.y });
+  }, { passive: false });
+  stage.addEventListener('contextmenu', (e) => { if (desktop) e.preventDefault(); });
+  // Using this window (pointer in, click, key) makes it the one the page is sized for, even
+  // while the picture still has another viewer's shape.
+  let claimedAt = 0;
+  function claim() {
+    if (Date.now() - claimedAt < 500) return;
+    claimedAt = Date.now();
+    lastSize = '';
+    sendSize();
+  }
+  if (desktop) stage.addEventListener('pointerenter', claim);
+
+  // Desktop keyboard: characters (any language) are inserted, named keys and editing shortcuts
+  // are sent as keys; other Cmd/Ctrl shortcuts stay with your own browser. Cmd+V pastes your text.
+  const NAMED = new Set(['Enter', 'Backspace', 'Tab', 'Delete', 'Escape', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
+  document.addEventListener('keydown', (e) => {
+    if (!desktop || e.isComposing) return;
+    claim();
+    if (!mode.input) return;
+    const m = mods(e);
+    if (e.metaKey || e.ctrlKey) {
+      const k = e.key.toLowerCase();
+      const name = k === 'a' ? 'selectAll' : k === 'z' ? (e.shiftKey ? 'redo' : 'undo') : k === 'x' ? 'cut' : null;
+      if (name) { e.preventDefault(); send({ t: 'shortcut', name }); }
+      else if (NAMED.has(e.key)) { e.preventDefault(); send({ t: 'key', key: e.key, mods: m }); }
+      return;
+    }
+    if (NAMED.has(e.key)) { e.preventDefault(); send({ t: 'key', key: e.key, mods: m }); return; }
+    if ([...e.key].length === 1) { e.preventDefault(); send({ t: 'text', text: e.key }); }
+  });
+  document.addEventListener('paste', (e) => {
+    if (!desktop || !mode.input) return;
+    const t = e.clipboardData && e.clipboardData.getData('text');
+    if (t) { e.preventDefault(); send({ t: 'text', text: t }); }
+  });
+
   // Touch: a short touch without movement is a tap; a drag scrolls the page.
   let start = null, lastY = 0, lastX = 0, moved = false;
   stage.addEventListener('pointerdown', (e) => {
+    if (isMouse(e)) { claim(); stage.focus(); stage.setPointerCapture(e.pointerId); return mouse('down', e, BUTTONS[e.button] || 'left'); }
     start = { x: e.clientX, y: e.clientY, at: Date.now() }; lastX = e.clientX; lastY = e.clientY; moved = false;
     stage.setPointerCapture(e.pointerId);
   });
   stage.addEventListener('pointermove', (e) => {
+    if (isMouse(e)) {
+      // at most one move per frame
+      if (!pendingMove) requestAnimationFrame(() => { const m = pendingMove; pendingMove = null; if (m) mouse('move', m, held(m.buttons)); });
+      pendingMove = e;
+      return;
+    }
     if (!start || !mode.input) return;
     if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) moved = true;
     if (!moved) return;
@@ -148,6 +236,7 @@
     if (p && (dx || dy)) send({ t: 'scroll', dx, dy, x: p.x, y: p.y });
   });
   stage.addEventListener('pointerup', (e) => {
+    if (isMouse(e)) return mouse('up', e, BUTTONS[e.button] || 'left');
     if (start && !moved && mode.input) {
       const p = toPage(e.clientX, e.clientY);
       if (p) send({ t: 'tap', x: p.x, y: p.y });
@@ -163,6 +252,8 @@
   $('enter').onclick = () => send({ t: 'key', key: 'Enter' });
   $('bksp').onclick = () => send({ t: 'key', key: 'Backspace' });
   $('back').onclick = () => send({ t: 'back' });
+  $('dback').onclick = () => send({ t: 'back' });
+  $('reload').onclick = () => send({ t: 'reload' });
   $('done').onclick = () => send({ t: 'done' });
   $('stop').onclick = () => { if (confirm('לעצור את המשימה ולקחת שליטה?')) send({ t: 'stop' }); };
 

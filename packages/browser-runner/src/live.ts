@@ -10,7 +10,8 @@ export interface Frame { data: string; w: number; h: number }
 export interface TabInfo { id: string; title: string; url: string }
 export interface TabsInfo { tabs: TabInfo[]; active: string | null }
 export interface ViewerSink { frame(f: Frame): void; tabs(t: TabsInfo): void }
-export interface Viewport { w: number; h: number; dpr: number }
+/** `mobile`: a phone viewer (mobile layout + touch); otherwise a desktop window at 1x. */
+export interface Viewport { w: number; h: number; dpr: number; mobile: boolean }
 
 export interface LiveView {
   subscribe(sink: ViewerSink): () => void;
@@ -143,7 +144,7 @@ export class LiveBrowser implements LiveView {
     }
     this.attached = { targetId, sessionId: r.sessionId };
     await this.applyViewport();
-    await this.cdp.send('Page.startScreencast', { format: 'jpeg', quality: 60, maxWidth: 1600, maxHeight: 1600, everyNthFrame: 1 }, r.sessionId).catch(() => undefined);
+    await this.cdp.send('Page.startScreencast', { format: 'jpeg', quality: 60, maxWidth: 1920, maxHeight: 1920, everyNthFrame: 1 }, r.sessionId).catch(() => undefined);
     this.broadcastTabs();
   }
 
@@ -162,8 +163,8 @@ export class LiveBrowser implements LiveView {
     const s = this.attached.sessionId;
     const v = this.viewport;
     if (v) {
-      await this.cdp.send('Emulation.setDeviceMetricsOverride', { width: v.w, height: v.h, deviceScaleFactor: v.dpr, mobile: true }, s).catch(() => undefined);
-      await this.cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }, s).catch(() => undefined);
+      await this.cdp.send('Emulation.setDeviceMetricsOverride', { width: v.w, height: v.h, deviceScaleFactor: v.dpr, mobile: v.mobile }, s).catch(() => undefined);
+      await this.cdp.send('Emulation.setTouchEmulationEnabled', v.mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false }, s).catch(() => undefined);
     } else {
       await this.cdp.send('Emulation.clearDeviceMetricsOverride', {}, s).catch(() => undefined);
       await this.cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }, s).catch(() => undefined);

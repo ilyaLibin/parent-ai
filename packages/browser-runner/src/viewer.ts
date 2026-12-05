@@ -9,8 +9,10 @@ import { toCdp, type ViewerMsg } from './viewer-input.ts';
 
 export type { LiveView } from './live.ts';
 
-// The phone viewer: /browser/ serves the page; /browser/ws?t=<token> streams the live tab
-// and takes input. Input (and phone-size emulation) only while no claude run is active.
+// The live viewer (phone or desktop): /browser/ serves the page; /browser/ws?t=<token> streams
+// the live tab and takes input, only while no claude run is active. The page is sized to one
+// viewer — the last one that sent a size or input — so a phone and a desktop open together
+// don't fight. A desktop size stays while Claude works; a phone size (mobile layout) is dropped.
 
 const MAX_BUFFERED = 2_000_000;
 
@@ -49,6 +51,13 @@ export function attachViewer(
 ): void {
   const { store, scheduler, live } = deps;
   const wss = new WebSocketServer({ noServer: true });
+  const sizes = new Map<WebSocket, Viewport | null>(); // open viewers, oldest first
+  let owner: WebSocket | null = null;
+
+  const applySize = () => {
+    const v = owner ? sizes.get(owner) ?? null : null;
+    void live.setViewport(v && (scheduler.inputEnabled() || !v.mobile) ? v : null);
+  };
 
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url ?? '/', 'http://local');
@@ -64,8 +73,8 @@ export function attachViewer(
   });
 
   function onViewer(ws: WebSocket): void {
-    let size: Viewport | null = null;
     let last = '';
+    sizes.set(ws, null);
     const send = (m: unknown) => {
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m));
     };
@@ -77,7 +86,7 @@ export function attachViewer(
         last = key;
         send(mode);
       }
-      void live.setViewport(mode.input && size ? size : null);
+      applySize();
     };
 
     const unsubscribe = live.subscribe({
@@ -107,10 +116,14 @@ export function attachViewer(
           if (id !== null) scheduler.cancel(id);
           return syncMode();
         }
+        owner = ws; // this viewer is the one being used now
         if (msg.t === 'size') {
-          size = { w: Math.round(msg.w), h: Math.round(msg.h), dpr: Math.min(3, Math.max(1, msg.dpr || 1)) };
+          const mobile = msg.mobile !== false;
+          const dpr = mobile ? Math.min(3, Math.max(1, Number(msg.dpr) || 1)) : 1;
+          sizes.set(ws, { w: Math.max(100, Math.round(msg.w)), h: Math.max(100, Math.round(msg.h)), dpr, mobile });
           return syncMode();
         }
+        applySize();
         if (!scheduler.inputEnabled()) return; // Claude is working: watch only
         if (msg.t === 'tab') return void live.switchTab(msg.targetId);
         void live.input(toCdp(msg, 1));
@@ -121,6 +134,9 @@ export function attachViewer(
 
     ws.on('close', () => {
       clearInterval(timer);
+      sizes.delete(ws);
+      if (owner === ws) owner = [...sizes.keys()].at(-1) ?? null;
+      applySize();
       unsubscribe();
     });
   }
