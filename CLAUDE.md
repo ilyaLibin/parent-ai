@@ -172,7 +172,8 @@ Tasks (cron_jobs) are managed via the dashboard or API. Each task has:
 Markdown documents stored in the `knowledge` DB table. Seeded from `packages/shared/knowledge/*.md` on startup (INSERT OR IGNORE — won't overwrite). Agents can read knowledge via `listKnowledge` and `getKnowledge` tools.
 
 ### grammY Telegram bot
-- **Commands**: `/report` (agent school report), `/today` (today's schedule), `/summary` (all groups), `/status`, `/groups`, `/recipes` (recipe feed Mini App), `/web`, `/browser`, `/webstop` (browser agent)
+- **Commands**: `/summary` (all groups), `/status`, `/groups`, `/recipes` (recipe feed Mini App), `/web`, `/browser`, `/webstop` (browser agent), `/menu` (quick buttons). The command menu comes from `botCommands()` in `quick-actions.ts`
+- **Quick buttons** (`quick-actions.ts` + `features/quick.ts`, owner only): a persistent reply keyboard (shown by `/menu` or `/start`) plus commands that run the scheduled updates now: `/aviv`, `/gal`, `/galday`, `/reminders` run the tasks named `Aviv - Action items`, `Gal - action items`, `gal-daily-summary`, `Daily Reminders` (exact names — renaming a task in the dashboard breaks its button), `/harel` the Harel report, and the "דפדפן" button sends the live-browser link
 - **Free-text chat**: Every message is sent to the generic agent via `POST /agent/run` — full tool access (messages, images, knowledge, Telegram, TTS audio, calendar)
 - `/report` and `/today` execute tasks by name via `POST /task/:id/execute`
 - Calls api service via HTTP (no direct DB access)

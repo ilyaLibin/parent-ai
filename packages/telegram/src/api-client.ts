@@ -94,6 +94,11 @@ export async function executeTaskByName(name: string): Promise<AgentResult> {
   return request(`/task/${job.id}/execute`, { method: 'POST' });
 }
 
+/** Run the Harel savings report now; the api sends it (or the failure) to Telegram itself. */
+export async function runHarelReport(): Promise<{ success: boolean; error?: string }> {
+  return request('/harel/report', { method: 'POST', body: {} });
+}
+
 // --- Recipes ---
 
 export interface ImportedRecipe {

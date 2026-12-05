@@ -7,6 +7,8 @@ import { recipeFeature } from './features/recipe.js';
 import { feedFeature } from './features/feed.js';
 import { igLoginFeature } from './features/ig-login.js';
 import { browserFeature, startBrowserEvents } from './features/browser.js';
+import { quickFeature } from './features/quick.js';
+import { botCommands } from './quick-actions.js';
 import { startPendingReels } from './features/pending.js';
 import { feedUrl } from './feed-url.js';
 
@@ -26,6 +28,9 @@ bot.use(checklistFeature);
 // handler, since an answer to the agent may be a code too
 bot.use(browserFeature);
 
+// Quick buttons (kids updates, reminders, Harel, browser) and /menu
+bot.use(quickFeature);
+
 // Instagram login codes, then reel links → recipe import (both before the free-text chat feature)
 bot.use(igLoginFeature);
 bot.use(recipeFeature);
@@ -35,17 +40,7 @@ bot.use(feedFeature);
 bot.use(chatFeature);
 
 // Register commands for Telegram autocomplete
-bot.api.setMyCommands([
-  { command: 'today', description: "Today's school schedule" },
-  { command: 'report', description: 'Daily school report (agent)' },
-  { command: 'summary', description: 'Summarize all groups' },
-  { command: 'status', description: 'System status' },
-  { command: 'groups', description: 'List tracked groups' },
-  { command: 'recipes', description: 'Recipe feed' },
-  { command: 'web', description: 'Do something on a website (browser agent)' },
-  { command: 'browser', description: 'Open the live browser' },
-  { command: 'webstop', description: 'Stop the running browser task' },
-]);
+bot.api.setMyCommands(botCommands()).catch((err) => console.error('[bot] setMyCommands failed:', err));
 
 // The recipe feed one tap away, next to the message box.
 const recipeFeedUrl = feedUrl();

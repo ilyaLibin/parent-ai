@@ -1,4 +1,4 @@
-import { Composer, GrammyError, InlineKeyboard, type Api } from 'grammy';
+import { Composer, GrammyError, InlineKeyboard, type Api, type Context } from 'grammy';
 import * as runner from '../browser-client.js';
 import { isOwnerChat } from '../ig-relogin.js';
 import { CONTINUING, NOT_WAITING, OPEN_BROWSER, dropOnSendError, eventMessage, needsViewerLink, parseCallback, replyAction, splitText } from '../browser-format.js';
@@ -21,10 +21,19 @@ browserFeature.command('web', async (ctx, next) => {
   if (t.status === 'queued') await ctx.reply('נכנס לתור — משימה אחרת רצה עכשיו.');
 });
 
-browserFeature.command('browser', async (ctx, next) => {
-  if (!runner.browserConfigured() || !owner(ctx.chat.id)) return next();
+/** Reply with a fresh live-browser link (also used by the quick "דפדפן" button). */
+export async function sendBrowserLink(ctx: Context): Promise<void> {
+  if (!runner.browserConfigured()) {
+    await ctx.reply('סוכן הדפדפן לא מוגדר.');
+    return;
+  }
   const url = await runner.viewerLink();
   await ctx.reply('הדפדפן של הסוכן (הקישור תקף 24 שעות):', { reply_markup: new InlineKeyboard().url(OPEN_BROWSER, url) });
+}
+
+browserFeature.command('browser', async (ctx, next) => {
+  if (!runner.browserConfigured() || !owner(ctx.chat.id)) return next();
+  await sendBrowserLink(ctx);
 });
 
 browserFeature.command('webstop', async (ctx, next) => {
