@@ -1,0 +1,133 @@
+import http from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
+import type { Store } from './store.ts';
+import { HttpError, type Scheduler } from './scheduler.ts';
+
+// HTTP API. Bearer routes are for the bot and api containers; /local/* is for the helper
+// commands Claude runs (per-run secret). `extra` lets the viewer serve /browser/.
+
+export const VIEWER_TTL_MS = 24 * 3600_000;
+
+export interface ServerDeps {
+  store: Store;
+  scheduler: Scheduler;
+  token: string;
+  viewerBase: string;
+  extra?: (req: http.IncomingMessage, res: http.ServerResponse) => boolean;
+}
+
+function send(res: http.ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(body));
+}
+
+async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  let raw = '';
+  for await (const chunk of req) {
+    raw += chunk;
+    if (raw.length > 100_000) throw new HttpError(413, 'body too large');
+  }
+  if (!raw) return {};
+  try {
+    const v = JSON.parse(raw);
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    throw new HttpError(400, 'bad json');
+  }
+}
+
+function sameSecret(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+function str(v: unknown, field: string): string {
+  if (typeof v !== 'string' || !v.trim()) throw new HttpError(400, `${field} is required`);
+  return v.trim();
+}
+
+function num(v: unknown, field: string): number {
+  const n = Number(v);
+  if (!Number.isInteger(n)) throw new HttpError(400, `${field} must be an integer`);
+  return n;
+}
+
+export function createServer(deps: ServerDeps): http.Server {
+  const { store, scheduler } = deps;
+
+  async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    if (deps.extra?.(req, res)) return;
+    const url = new URL(req.url ?? '/', 'http://local');
+    const path = url.pathname;
+    const method = req.method ?? 'GET';
+
+    if (path.startsWith('/local/')) {
+      if (method !== 'POST') throw new HttpError(405, 'POST only');
+      const taskId = num(req.headers['x-task-id'], 'x-task-id');
+      const secret = String(req.headers['x-task-secret'] ?? '');
+      const body = await readJson(req);
+      if (path === '/local/ask') scheduler.ask(taskId, secret, str(body.question, 'question'));
+      else if (path === '/local/need-login') scheduler.needLogin(taskId, secret, str(body.site, 'site'), str(body.what, 'what'));
+      else if (path === '/local/notify') scheduler.notify(taskId, secret, str(body.text, 'text'));
+      else throw new HttpError(404, 'not found');
+      return send(res, 200, { ok: true });
+    }
+
+    const auth = String(req.headers.authorization ?? '');
+    if (!sameSecret(auth, `Bearer ${deps.token}`)) throw new HttpError(401, 'unauthorized');
+
+    if (path === '/tasks' && method === 'POST') {
+      const body = await readJson(req);
+      return send(res, 201, scheduler.submit(str(body.chatId, 'chatId'), str(body.prompt, 'prompt')));
+    }
+    if (path === '/tasks' && method === 'GET') {
+      return send(res, 200, { tasks: store.list({ active: url.searchParams.get('active') === '1' }) });
+    }
+    const m = path.match(/^\/tasks\/(\d+)(?:\/([a-z-]+))?$/);
+    if (m) {
+      const id = Number(m[1]);
+      const action = m[2];
+      if (!action && method === 'GET') {
+        const t = store.get(id);
+        if (!t) throw new HttpError(404, 'no such task');
+        return send(res, 200, t);
+      }
+      if (method === 'POST' && action === 'done') return send(res, 200, scheduler.loginDone(id));
+      if (method === 'POST' && action === 'cancel') return send(res, 200, scheduler.cancel(id));
+      if (method === 'POST' && action === 'question-message') {
+        const body = await readJson(req);
+        if (!store.get(id)) throw new HttpError(404, 'no such task');
+        store.setQuestionMessage(id, num(body.messageId, 'messageId'));
+        return send(res, 200, { ok: true });
+      }
+    }
+    if (path === '/replies' && method === 'POST') {
+      const body = await readJson(req);
+      const t = store.byQuestionMessage(num(body.messageId, 'messageId'));
+      if (!t) throw new HttpError(404, 'not a question message');
+      return send(res, 200, scheduler.reply(t.id, str(body.text, 'text')));
+    }
+    if (path === '/events' && method === 'GET') {
+      return send(res, 200, { events: store.events(Number(url.searchParams.get('after') ?? 0) || 0) });
+    }
+    if (path === '/events/ack' && method === 'POST') {
+      const body = await readJson(req);
+      store.ack(num(body.upTo, 'upTo'));
+      return send(res, 200, { ok: true });
+    }
+    if (path === '/viewer-links' && method === 'POST') {
+      const token = store.issueViewerToken(VIEWER_TTL_MS);
+      return send(res, 200, { url: `${deps.viewerBase}?t=${token}` });
+    }
+    throw new HttpError(404, 'not found');
+  }
+
+  return http.createServer((req, res) => {
+    handle(req, res).catch((err) => {
+      const status = err instanceof HttpError ? err.status : 500;
+      if (status === 500) console.error('[runner]', err);
+      if (!res.headersSent) send(res, status, { error: err instanceof Error ? err.message : String(err) });
+    });
+  });
+}
