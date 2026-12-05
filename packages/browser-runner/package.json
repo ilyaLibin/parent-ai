@@ -1,0 +1,20 @@
+{
+  "name": "@parent-ai/browser-runner",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Host-side service: Chrome + Claude Code browser tasks + phone live view. Needs Node >= 23.6 (type stripping, node:sqlite).",
+  "engines": { "node": ">=23.6" },
+  "scripts": {
+    "start": "node src/index.ts",
+    "test": "node --test src/*.test.ts"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.1",
+    "@types/ws": "^8.5.13",
+    "typescript": "^5.7.3"
+  }
+}

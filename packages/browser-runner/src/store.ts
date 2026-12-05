@@ -1,0 +1,186 @@
+import { DatabaseSync } from 'node:sqlite';
+import { randomBytes } from 'node:crypto';
+
+// Durable state of the browser runner: tasks, the event outbox the bot polls (an event
+// stays until the bot acks it, so restarts lose nothing), and viewer link tokens.
+
+export type TaskStatus = 'queued' | 'running' | 'waiting_user' | 'waiting_login' | 'done' | 'failed' | 'cancelled';
+
+export interface Task {
+  id: number;
+  chatId: string;
+  prompt: string;
+  status: TaskStatus;
+  sessionId: string | null;
+  question: string | null;
+  questionMessageId: number | null;
+  /** Text to resume the Claude session with when this queued task runs again. */
+  pendingInput: string | null;
+  result: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type EventType = 'started' | 'notify' | 'question' | 'need_login' | 'result' | 'failed' | 'expired';
+
+export interface RunnerEvent {
+  seq: number;
+  taskId: number;
+  chatId: string;
+  type: EventType;
+  text: string;
+  site?: string;
+}
+
+export const ACTIVE: TaskStatus[] = ['queued', 'running', 'waiting_user', 'waiting_login'];
+const WAITING: TaskStatus[] = ['waiting_user', 'waiting_login'];
+
+type Patch = Partial<Pick<Task, 'sessionId' | 'question' | 'result' | 'pendingInput'>>;
+
+interface TaskRow {
+  id: number; chat_id: string; prompt: string; status: TaskStatus; session_id: string | null;
+  question: string | null; question_message_id: number | null; pending_input: string | null;
+  result: string | null; created_at: number; updated_at: number;
+}
+
+function toTask(r: TaskRow): Task {
+  return {
+    id: r.id, chatId: r.chat_id, prompt: r.prompt, status: r.status, sessionId: r.session_id,
+    question: r.question, questionMessageId: r.question_message_id, pendingInput: r.pending_input,
+    result: r.result, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+export class Store {
+  private db: DatabaseSync;
+  private now: () => number;
+
+  constructor(path: string, now: () => number = Date.now) {
+    this.now = now;
+    this.db = new DatabaseSync(path);
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS tasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chat_id TEXT NOT NULL, prompt TEXT NOT NULL, status TEXT NOT NULL,
+        session_id TEXT, question TEXT, question_message_id INTEGER, pending_input TEXT,
+        result TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS events (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id INTEGER NOT NULL, chat_id TEXT NOT NULL, type TEXT NOT NULL,
+        text TEXT NOT NULL, site TEXT, acked INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS viewer_tokens (token TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+    `);
+  }
+
+  createTask(chatId: string, prompt: string): Task {
+    const t = this.now();
+    const r = this.db
+      .prepare('INSERT INTO tasks (chat_id, prompt, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+      .run(chatId, prompt, 'queued', t, t);
+    return this.get(Number(r.lastInsertRowid))!;
+  }
+
+  get(id: number): Task | null {
+    const r = this.db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as TaskRow | undefined;
+    return r ? toTask(r) : null;
+  }
+
+  list(filter: { active?: boolean } = {}): Task[] {
+    const rows = filter.active
+      ? this.db.prepare(`SELECT * FROM tasks WHERE status IN (${ACTIVE.map(() => '?').join(',')}) ORDER BY id`).all(...ACTIVE)
+      : this.db.prepare('SELECT * FROM tasks ORDER BY id').all();
+    return (rows as unknown as TaskRow[]).map(toTask);
+  }
+
+  nextQueued(): Task | null {
+    const r = this.db.prepare("SELECT * FROM tasks WHERE status = 'queued' ORDER BY id LIMIT 1").get() as TaskRow | undefined;
+    return r ? toTask(r) : null;
+  }
+
+  running(): Task | null {
+    const r = this.db.prepare("SELECT * FROM tasks WHERE status = 'running' LIMIT 1").get() as TaskRow | undefined;
+    return r ? toTask(r) : null;
+  }
+
+  setStatus(id: number, status: TaskStatus, patch: Patch = {}): Task {
+    const cols: Record<keyof Patch, string> = {
+      sessionId: 'session_id', question: 'question', result: 'result', pendingInput: 'pending_input',
+    };
+    const sets = ['status = ?', 'updated_at = ?'];
+    const vals: (string | number | null)[] = [status, this.now()];
+    for (const [k, col] of Object.entries(cols) as [keyof Patch, string][]) {
+      if (k in patch) {
+        sets.push(`${col} = ?`);
+        vals.push(patch[k] ?? null);
+      }
+    }
+    this.db.prepare(`UPDATE tasks SET ${sets.join(', ')} WHERE id = ?`).run(...vals, id);
+    const t = this.get(id);
+    if (!t) throw new Error(`task ${id} not found`);
+    return t;
+  }
+
+  setQuestionMessage(id: number, messageId: number): void {
+    this.db.prepare('UPDATE tasks SET question_message_id = ? WHERE id = ?').run(messageId, id);
+  }
+
+  byQuestionMessage(messageId: number): Task | null {
+    const r = this.db.prepare('SELECT * FROM tasks WHERE question_message_id = ?').get(messageId) as TaskRow | undefined;
+    return r ? toTask(r) : null;
+  }
+
+  addEvent(e: Omit<RunnerEvent, 'seq'>): RunnerEvent {
+    const r = this.db
+      .prepare('INSERT INTO events (task_id, chat_id, type, text, site) VALUES (?, ?, ?, ?, ?)')
+      .run(e.taskId, e.chatId, e.type, e.text, e.site ?? null);
+    return { ...e, seq: Number(r.lastInsertRowid) };
+  }
+
+  events(after: number): RunnerEvent[] {
+    const rows = this.db
+      .prepare('SELECT seq, task_id, chat_id, type, text, site FROM events WHERE acked = 0 AND seq > ? ORDER BY seq')
+      .all(after) as { seq: number; task_id: number; chat_id: string; type: EventType; text: string; site: string | null }[];
+    return rows.map((r) => ({
+      seq: r.seq, taskId: r.task_id, chatId: r.chat_id, type: r.type, text: r.text, ...(r.site ? { site: r.site } : {}),
+    }));
+  }
+
+  ack(upTo: number): void {
+    this.db.prepare('UPDATE events SET acked = 1 WHERE seq <= ?').run(upTo);
+  }
+
+  /** On startup: a task left `running` lost its claude process. */
+  failOrphans(): Task[] {
+    const orphans = this.list().filter((t) => t.status === 'running');
+    for (const t of orphans) {
+      this.setStatus(t.id, 'failed', { result: 'runner restarted' });
+      this.addEvent({ taskId: t.id, chatId: t.chatId, type: 'failed', text: 'runner restarted' });
+    }
+    return orphans.map((t) => this.get(t.id)!);
+  }
+
+  expireWaiting(maxAgeMs: number): Task[] {
+    const cutoff = this.now() - maxAgeMs;
+    const stale = this.list().filter((t) => WAITING.includes(t.status) && t.updatedAt <= cutoff);
+    for (const t of stale) {
+      this.setStatus(t.id, 'failed', { result: 'expired' });
+      this.addEvent({ taskId: t.id, chatId: t.chatId, type: 'expired', text: 'expired' });
+    }
+    return stale.map((t) => this.get(t.id)!);
+  }
+
+  issueViewerToken(ttlMs: number): string {
+    const token = randomBytes(24).toString('base64url');
+    this.db.prepare('DELETE FROM viewer_tokens WHERE expires_at < ?').run(this.now());
+    this.db.prepare('INSERT INTO viewer_tokens (token, expires_at) VALUES (?, ?)').run(token, this.now() + ttlMs);
+    return token;
+  }
+
+  checkViewerToken(token: string): boolean {
+    const r = this.db.prepare('SELECT expires_at FROM viewer_tokens WHERE token = ?').get(token) as { expires_at: number } | undefined;
+    return !!r && r.expires_at >= this.now();
+  }
+}
