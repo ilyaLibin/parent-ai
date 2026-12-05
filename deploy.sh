@@ -33,7 +33,8 @@ if [ "$SERVICE" = "browser-runner" ]; then
     mkdir -p ~/browser-agent/downloads ~/Library/LaunchAgents && mkdir -p -m 700 ~/.browser-runner
     sed "s|__HOME__|$HOME|g" launchd/so.chia.browser-runner.plist > ~/Library/LaunchAgents/so.chia.browser-runner.plist
     launchctl bootout gui/$(id -u)/so.chia.browser-runner 2>/dev/null || true
-    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/so.chia.browser-runner.plist
+    for i in 1 2 3 4 5; do launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/so.chia.browser-runner.plist 2>/dev/null && break; sleep 2; done
+    launchctl print gui/$(id -u)/so.chia.browser-runner >/dev/null 2>&1 || echo "  ERROR: browser-runner did not start"
     [ -f ~/.browser-runner/runner.env ] || echo "  NOTE: ~/.browser-runner/runner.env is missing — see packages/browser-runner/README.md"'
   echo "  browser-runner deployed!"
   exit 0
