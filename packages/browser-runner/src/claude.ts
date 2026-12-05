@@ -1,0 +1,108 @@
+import { spawn } from 'node:child_process';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+// One `claude -p` run (or `--resume`) in the agent workspace, on the user's subscription
+// (CLAUDE_CODE_OAUTH_TOKEN). The child sees only the env it needs.
+
+export const RUN_TIMEOUT_MS = 20 * 60_000;
+const HELPERS = ['ask', 'need-login', 'notify'];
+
+export type RunOutcome =
+  | { kind: 'finished'; sessionId: string; text: string }
+  | { kind: 'error'; sessionId: string | null; reason: string; auth: boolean };
+
+export type Spawner = (
+  args: string[],
+  env: Record<string, string>,
+  cwd: string,
+  timeoutMs: number,
+) => Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>;
+
+export function claudeArgs(opts: { prompt: string; resume?: string }): string[] {
+  const helperRules = HELPERS.flatMap((h) => [`Bash(bin/${h}:*)`, `Bash(./bin/${h}:*)`]);
+  return [
+    '-p', opts.prompt,
+    '--output-format', 'json',
+    '--max-turns', '60',
+    '--mcp-config', '.mcp.json',
+    '--strict-mcp-config',
+    '--allowedTools', 'mcp__playwright', ...helperRules,
+    '--disallowedTools', 'Write', 'Edit', 'NotebookEdit', 'WebFetch', 'WebSearch',
+    ...(opts.resume ? ['--resume', opts.resume] : []),
+  ];
+}
+
+const AUTH_RE = /invalid api key|please run \/login|oauth token|not logged in|authentication_error|401/i;
+
+function tail(s: string, n = 300): string {
+  const t = s.trim();
+  return t.length > n ? t.slice(-n) : t;
+}
+
+export function parseOutcome(code: number | null, stdout: string, stderr: string, timedOut: boolean): RunOutcome {
+  let json: { is_error?: boolean; result?: string; session_id?: string; subtype?: string } | null = null;
+  try {
+    // --output-format json prints one object; be lenient about leading noise.
+    const start = stdout.indexOf('{');
+    if (start >= 0) json = JSON.parse(stdout.slice(start));
+  } catch {
+    json = null;
+  }
+  const sessionId = json?.session_id ?? null;
+  if (timedOut) {
+    return { kind: 'error', sessionId, reason: `stopped after ${RUN_TIMEOUT_MS / 60_000} min`, auth: false };
+  }
+  if (json && !json.is_error && code === 0 && sessionId) {
+    return { kind: 'finished', sessionId, text: (json.result ?? '').trim() };
+  }
+  const reason = tail(json?.result || json?.subtype || stderr || stdout || `exit ${code}`);
+  const auth = AUTH_RE.test(`${json?.result ?? ''}\n${stderr}`);
+  return { kind: 'error', sessionId, reason, auth };
+}
+
+export async function runClaude(
+  spawner: Spawner,
+  opts: { prompt: string; resume?: string; taskId: number; secret: string; workspace: string; localUrl: string; oauthToken: string },
+): Promise<RunOutcome> {
+  const env: Record<string, string> = {
+    CLAUDE_CODE_OAUTH_TOKEN: opts.oauthToken,
+    BROWSER_TASK_ID: String(opts.taskId),
+    BROWSER_TASK_SECRET: opts.secret,
+    BROWSER_RUNNER_LOCAL_URL: opts.localUrl,
+    PATH: [join(homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].join(':'),
+    HOME: homedir(),
+  };
+  const r = await spawner(claudeArgs(opts), env, opts.workspace, RUN_TIMEOUT_MS);
+  return parseOutcome(r.code, r.stdout, r.stderr, r.timedOut);
+}
+
+/** The real spawner; `onChild` lets the scheduler kill a run on cancel. */
+export function processSpawner(onChild?: (kill: () => void) => void): Spawner {
+  return (args, env, cwd, timeoutMs) =>
+    new Promise((resolve) => {
+      const child = spawn('claude', args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+      let stdout = '';
+      let stderr = '';
+      let timedOut = false;
+      const kill = () => {
+        child.kill('SIGTERM');
+        setTimeout(() => child.kill('SIGKILL'), 5000).unref();
+      };
+      onChild?.(kill);
+      const timer = setTimeout(() => {
+        timedOut = true;
+        kill();
+      }, timeoutMs);
+      child.stdout.on('data', (d) => (stdout += d));
+      child.stderr.on('data', (d) => (stderr += d));
+      child.on('error', (err) => {
+        clearTimeout(timer);
+        resolve({ code: 1, stdout, stderr: `${stderr}\n${err.message}`, timedOut });
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        resolve({ code, stdout, stderr, timedOut });
+      });
+    });
+}

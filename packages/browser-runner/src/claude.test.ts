@@ -1,0 +1,62 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { claudeArgs, parseOutcome, runClaude, type Spawner } from './claude.ts';
+
+test('claudeArgs adds resume only when given', () => {
+  const plain = claudeArgs({ prompt: 'do it' });
+  assert.equal(plain[0], '-p');
+  assert.equal(plain[1], 'do it');
+  assert.ok(plain.includes('--strict-mcp-config'));
+  assert.ok(!plain.includes('--resume'));
+  const resumed = claudeArgs({ prompt: 'כן', resume: 'abc' });
+  const i = resumed.indexOf('--resume');
+  assert.deepEqual(resumed.slice(i, i + 2), ['--resume', 'abc']);
+  assert.ok(resumed.includes('--strict-mcp-config'));
+});
+
+test('parseOutcome success', () => {
+  const out = parseOutcome(0, '{"type":"result","is_error":false,"result":"נמצא","session_id":"s1"}', '', false);
+  assert.deepEqual(out, { kind: 'finished', sessionId: 's1', text: 'נמצא' });
+});
+
+test('parseOutcome timeout', () => {
+  const out = parseOutcome(null, '', '', true);
+  assert.equal(out.kind, 'error');
+  assert.ok(out.kind === 'error' && out.reason.includes('20 min'));
+});
+
+test('parseOutcome auth from stderr', () => {
+  const out = parseOutcome(1, '', 'Invalid API key · Please run /login', false);
+  assert.ok(out.kind === 'error' && out.auth);
+});
+
+test('parseOutcome auth from is_error result', () => {
+  const out = parseOutcome(1, '{"type":"result","is_error":true,"result":"OAuth token has expired","session_id":"s2"}', '', false);
+  assert.ok(out.kind === 'error' && out.auth && out.sessionId === 's2');
+});
+
+test('parseOutcome garbage keeps stderr tail', () => {
+  const out = parseOutcome(1, 'not json', 'x'.repeat(500) + 'boom', false);
+  assert.ok(out.kind === 'error' && !out.auth);
+  assert.ok(out.kind === 'error' && out.reason.endsWith('boom'));
+  assert.ok(out.kind === 'error' && out.reason.length <= 320);
+});
+
+test('runClaude passes only the allowed env', async () => {
+  let seen: Record<string, string> = {};
+  let seenArgs: string[] = [];
+  const fake: Spawner = async (args, env) => {
+    seen = env;
+    seenArgs = args;
+    return { code: 0, stdout: '{"is_error":false,"result":"ok","session_id":"s9"}', stderr: '', timedOut: false };
+  };
+  const out = await runClaude(fake, {
+    prompt: 'p', taskId: 7, secret: 'sec', workspace: '/w', localUrl: 'http://127.0.0.1:3060', oauthToken: 'tok',
+  });
+  assert.deepEqual(Object.keys(seen).sort(), [
+    'BROWSER_RUNNER_LOCAL_URL', 'BROWSER_TASK_ID', 'BROWSER_TASK_SECRET', 'CLAUDE_CODE_OAUTH_TOKEN', 'HOME', 'PATH',
+  ]);
+  assert.equal(seen.BROWSER_TASK_ID, '7');
+  assert.equal(seenArgs[1], 'p');
+  assert.deepEqual(out, { kind: 'finished', sessionId: 's9', text: 'ok' });
+});
