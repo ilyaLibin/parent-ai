@@ -1,5 +1,5 @@
 import { Cdp } from './cdp.ts';
-import { cdpVersion, type ChromeKeeper } from './chrome.ts';
+import type { ChromeKeeper } from './chrome.ts';
 import type { CdpCall } from './viewer-input.ts';
 
 // The live view of the agent's Chrome: follows the newest tab, streams it as JPEG frames
@@ -41,8 +41,8 @@ export class LiveBrowser implements LiveView {
     if (this.cdp && !this.cdp.closed) return this.cdp;
     this.connecting ??= (async () => {
       await this.keeper.ensure();
-      const v = await cdpVersion();
-      if (!v) throw new Error('Chrome is not running');
+      const v = await this.keeper.endpoint();
+      if (!v) throw new Error('the agent Chrome is not running');
       const cdp = await Cdp.connect(v.webSocketDebuggerUrl);
       cdp.on('close', () => {
         this.cdp = null;

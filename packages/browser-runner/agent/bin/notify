@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+// notify "<text>" — a short progress message to the user; keep working.
+import { call } from '../lib/call.mjs';
+await call('/local/notify', { text: process.argv.slice(2).join(' ') }, 'notify "<text>"', 1);
+console.log('Sent.');

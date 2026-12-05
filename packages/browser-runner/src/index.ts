@@ -1,0 +1,49 @@
+import { mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadConfig } from './config.ts';
+import { Store } from './store.ts';
+import { Scheduler } from './scheduler.ts';
+import { processSpawner, runClaude } from './claude.ts';
+import { ChromeKeeper } from './chrome.ts';
+import { LiveBrowser } from './live.ts';
+import { createServer } from './server.ts';
+import { attachViewer, viewerHttp } from './viewer.ts';
+
+const WAIT_LIMIT_MS = 24 * 3600_000;
+
+const cfg = loadConfig();
+const downloads = join(cfg.agentHome, 'downloads');
+mkdirSync(downloads, { recursive: true });
+
+const store = new Store(join(cfg.agentHome, 'runner.db'));
+for (const t of store.failOrphans()) console.log(`[runner] task ${t.id} was running at shutdown → failed`);
+
+const keeper = new ChromeKeeper(homedir());
+await keeper.start();
+const live = new LiveBrowser(keeper, downloads);
+live.connect().catch((e) => console.error('[live]', e.message));
+
+const localUrl = `http://127.0.0.1:${cfg.port}`;
+// eslint-disable-next-line prefer-const
+let scheduler: Scheduler;
+const spawner = processSpawner((kill) => scheduler.registerKill(kill));
+scheduler = new Scheduler(store, async (task, input) => {
+  await keeper.ensure();
+  console.log(`[runner] task ${task.id} ${input.resume ? 'resumes' : 'starts'}`);
+  return runClaude(spawner, { ...input, taskId: task.id, workspace: cfg.agentHome, localUrl, oauthToken: cfg.oauthToken });
+});
+
+const server = createServer({
+  store, scheduler, token: cfg.token, viewerBase: cfg.viewerBase,
+  extra: viewerHttp(fileURLToPath(new URL('../public/', import.meta.url))),
+});
+attachViewer(server, { store, scheduler, live });
+server.listen(cfg.port, cfg.bind, () => console.log(`[runner] listening on ${cfg.bind}:${cfg.port}`));
+
+setInterval(() => {
+  for (const t of store.expireWaiting(WAIT_LIMIT_MS)) console.log(`[runner] task ${t.id} expired`);
+}, 60_000).unref();
+
+scheduler.kick(); // tasks queued before a restart

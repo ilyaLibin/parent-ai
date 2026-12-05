@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { toCdp } from './viewer-input.ts';
-import { chromeArgs } from './chrome.ts';
+import { chromeArgs, ownsEndpoint } from './chrome.ts';
 
 test('toCdp tap scales', () => {
   const calls = toCdp({ t: 'tap', x: 10, y: 20 }, 2);
@@ -40,6 +40,14 @@ test('toCdp ignores non-input messages', () => {
 test('chromeArgs binds loopback and uses the agent profile', () => {
   const a = chromeArgs('/Users/u');
   assert.ok(a.includes('--remote-debugging-address=127.0.0.1'));
-  assert.ok(a.includes('--remote-debugging-port=9222'));
+  assert.ok(a.includes('--remote-debugging-port=9333'));
   assert.ok(a.includes('--user-data-dir=/Users/u/browser-agent/chrome-profile'));
+});
+
+test('ownsEndpoint: only when the listening process uses our profile', () => {
+  const prof = '/Users/u/browser-agent/chrome-profile';
+  assert.equal(ownsEndpoint(null, prof), false);
+  assert.equal(ownsEndpoint('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --restart', prof), false);
+  assert.equal(ownsEndpoint('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=/Users/u/browser-agent/chrome-profile-old --remote-debugging-port=9333', prof), false);
+  assert.equal(ownsEndpoint(`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=${prof} --remote-debugging-port=9333`, prof), true);
 });

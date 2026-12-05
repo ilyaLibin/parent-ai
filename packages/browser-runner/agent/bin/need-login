@@ -1,0 +1,7 @@
+#!/usr/bin/env node
+// need-login "<site>" "<what the user should do>" — the user gets a live-browser link, logs in,
+// taps Done; then end your turn.
+import { call, STOP_NOTE } from '../lib/call.mjs';
+const [site, ...what] = process.argv.slice(2);
+await call('/local/need-login', { site, what: what.join(' ') }, 'need-login "<site>" "<what to do>"', 2);
+console.log(STOP_NOTE);

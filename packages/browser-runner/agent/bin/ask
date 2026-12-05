@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+// ask "<question>" — send a question to the user in Telegram, then end your turn.
+import { call, STOP_NOTE } from '../lib/call.mjs';
+await call('/local/ask', { question: process.argv.slice(2).join(' ') }, 'ask "<question>"', 1);
+console.log(STOP_NOTE);
