@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { Store, Task } from './store.ts';
 import type { RunOutcome } from './claude.ts';
 
@@ -9,6 +9,8 @@ import type { RunOutcome } from './claude.ts';
 export interface RunInput {
   prompt: string;
   resume?: string;
+  /** Fixed on the first run (stored at once), so a restart mid-task can still resume. */
+  sessionId?: string;
   /** Per-run secret the helper commands must present. */
   secret: string;
 }
@@ -108,13 +110,14 @@ export class Scheduler {
     const t = this.store.nextQueued();
     if (!t) return;
     const secret = randomBytes(16).toString('hex');
+    const sessionId = t.sessionId ?? randomUUID();
     const input: RunInput = {
       prompt: t.pendingInput ?? t.prompt,
-      ...(t.sessionId ? { resume: t.sessionId } : {}),
+      ...(t.sessionId ? { resume: t.sessionId } : { sessionId }),
       secret,
     };
     this.current = { taskId: t.id, secret };
-    this.store.setStatus(t.id, 'running', { pendingInput: null });
+    this.store.setStatus(t.id, 'running', { pendingInput: null, sessionId });
     if (!t.sessionId) this.store.addEvent({ taskId: t.id, chatId: t.chatId, type: 'started', text: t.prompt });
     this.run(t, input)
       .catch((err): RunOutcome => ({ kind: 'error', sessionId: null, reason: String(err?.message ?? err), auth: false }))
@@ -125,7 +128,9 @@ export class Scheduler {
     this.current = null;
     this.kill = null;
     const t = this.store.get(taskId);
-    if (t && t.status !== 'cancelled') {
+    // cancelled: nothing to report. queued: the user answered while claude was still ending
+    // its turn — leave it queued so kick() resumes it with that answer.
+    if (t && t.status !== 'cancelled' && t.status !== 'queued') {
       const sessionId = outcome.sessionId ?? t.sessionId;
       const waiting = t.status === 'waiting_user' || t.status === 'waiting_login';
       if (waiting && sessionId) {
@@ -155,6 +160,8 @@ export class Scheduler {
     if (!this.current || this.current.taskId !== taskId || this.current.secret !== secret) {
       throw new HttpError(403, 'not the running task');
     }
-    return this.mustGet(taskId);
+    const t = this.mustGet(taskId);
+    if (t.status !== 'running') throw new HttpError(403, `task is ${t.status}`); // e.g. cancelled
+    return t;
   }
 }

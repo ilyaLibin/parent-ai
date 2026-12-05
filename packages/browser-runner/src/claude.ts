@@ -19,7 +19,7 @@ export type Spawner = (
   timeoutMs: number,
 ) => Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>;
 
-export function claudeArgs(opts: { prompt: string; resume?: string }): string[] {
+export function claudeArgs(opts: { prompt: string; resume?: string; sessionId?: string }): string[] {
   const helperRules = HELPERS.flatMap((h) => [`Bash(bin/${h}:*)`, `Bash(./bin/${h}:*)`]);
   return [
     '-p', opts.prompt,
@@ -27,9 +27,13 @@ export function claudeArgs(opts: { prompt: string; resume?: string }): string[] 
     '--max-turns', '60',
     '--mcp-config', '.mcp.json',
     '--strict-mcp-config',
+    // Built-in tools: only Bash, and only the helper commands are allowed — no Read/Glob/Grep/Task.
+    '--tools', 'Bash',
+    // Ignore the server user's global ~/.claude settings (allow rules, hooks, plugins).
+    '--setting-sources', 'project',
     '--allowedTools', 'mcp__playwright', ...helperRules,
     '--disallowedTools', 'Write', 'Edit', 'NotebookEdit', 'WebFetch', 'WebSearch',
-    ...(opts.resume ? ['--resume', opts.resume] : []),
+    ...(opts.resume ? ['--resume', opts.resume] : opts.sessionId ? ['--session-id', opts.sessionId] : []),
   ];
 }
 
@@ -63,7 +67,7 @@ export function parseOutcome(code: number | null, stdout: string, stderr: string
 
 export async function runClaude(
   spawner: Spawner,
-  opts: { prompt: string; resume?: string; taskId: number; secret: string; workspace: string; localUrl: string; oauthToken: string },
+  opts: { prompt: string; resume?: string; sessionId?: string; taskId: number; secret: string; workspace: string; localUrl: string; oauthToken: string },
 ): Promise<RunOutcome> {
   const env: Record<string, string> = {
     CLAUDE_CODE_OAUTH_TOKEN: opts.oauthToken,

@@ -41,7 +41,7 @@ test('chromeArgs binds loopback and uses the agent profile', () => {
   const a = chromeArgs('/Users/u');
   assert.ok(a.includes('--remote-debugging-address=127.0.0.1'));
   assert.ok(a.includes('--remote-debugging-port=9333'));
-  assert.ok(a.includes('--user-data-dir=/Users/u/browser-agent/chrome-profile'));
+  assert.ok(a.includes('--user-data-dir=/Users/u/.browser-runner/chrome-profile')); // outside Claude's workspace
 });
 
 test('ownsEndpoint: only when the listening process uses our profile', () => {
@@ -50,4 +50,17 @@ test('ownsEndpoint: only when the listening process uses our profile', () => {
   assert.equal(ownsEndpoint('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --restart', prof), false);
   assert.equal(ownsEndpoint('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=/Users/u/browser-agent/chrome-profile-old --remote-debugging-port=9333', prof), false);
   assert.equal(ownsEndpoint(`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=${prof} --remote-debugging-port=9333`, prof), true);
+});
+
+test('I4: Playwright MCP keeps its default file:// block', async () => {
+  const { readFileSync } = await import('node:fs');
+  const mcp = readFileSync(new URL('../agent/.mcp.json', import.meta.url), 'utf8');
+  assert.ok(!mcp.includes('--allow-unrestricted-file-access'));
+  assert.ok(mcp.includes('--cdp-endpoint') && mcp.includes('9333'));
+});
+
+test('I3: the workspace holds no runner state', async () => {
+  const { stateDir, workspaceDir } = await import('./config.ts');
+  assert.equal(workspaceDir('/Users/u'), '/Users/u/browser-agent');
+  assert.equal(stateDir('/Users/u'), '/Users/u/.browser-runner');
 });

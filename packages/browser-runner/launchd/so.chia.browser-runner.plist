@@ -19,7 +19,7 @@
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>30</integer>
-  <key>StandardOutPath</key><string>__HOME__/browser-agent/runner.log</string>
-  <key>StandardErrorPath</key><string>__HOME__/browser-agent/runner.log</string>
+  <key>StandardOutPath</key><string>__HOME__/.browser-runner/runner.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/.browser-runner/runner.log</string>
 </dict>
 </plist>

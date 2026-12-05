@@ -30,11 +30,11 @@ if [ "$SERVICE" = "browser-runner" ]; then
   ssh "$MAC_MINI" 'set -e
     export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH
     cd ~/parent-ai-runner && npm install --omit=dev --no-package-lock --no-audit --no-fund --silent
-    mkdir -p ~/browser-agent/downloads ~/Library/LaunchAgents
+    mkdir -p ~/browser-agent/downloads ~/Library/LaunchAgents && mkdir -p -m 700 ~/.browser-runner
     sed "s|__HOME__|$HOME|g" launchd/so.chia.browser-runner.plist > ~/Library/LaunchAgents/so.chia.browser-runner.plist
     launchctl bootout gui/$(id -u)/so.chia.browser-runner 2>/dev/null || true
     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/so.chia.browser-runner.plist
-    [ -f ~/browser-agent/runner.env ] || echo "  NOTE: ~/browser-agent/runner.env is missing — see packages/browser-runner/README.md"'
+    [ -f ~/.browser-runner/runner.env ] || echo "  NOTE: ~/.browser-runner/runner.env is missing — see packages/browser-runner/README.md"'
   echo "  browser-runner deployed!"
   exit 0
 fi

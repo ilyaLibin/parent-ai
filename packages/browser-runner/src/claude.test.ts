@@ -60,3 +60,14 @@ test('runClaude passes only the allowed env', async () => {
   assert.equal(seenArgs[1], 'p');
   assert.deepEqual(out, { kind: 'finished', sessionId: 's9', text: 'ok' });
 });
+
+test('I3: only Bash among built-in tools, project settings only, new session id on first run', () => {
+  const a = claudeArgs({ prompt: 'p', sessionId: '11111111-1111-1111-1111-111111111111' });
+  const i = a.indexOf('--tools');
+  assert.deepEqual(a.slice(i, i + 2), ['--tools', 'Bash']);
+  const j = a.indexOf('--setting-sources');
+  assert.deepEqual(a.slice(j, j + 2), ['--setting-sources', 'project']);
+  const k = a.indexOf('--session-id');
+  assert.equal(a[k + 1], '11111111-1111-1111-1111-111111111111');
+  assert.ok(!claudeArgs({ prompt: 'p', resume: 'r' }).includes('--session-id'));
+});

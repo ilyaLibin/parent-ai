@@ -17,7 +17,8 @@ const cfg = loadConfig();
 const downloads = join(cfg.agentHome, 'downloads');
 mkdirSync(downloads, { recursive: true });
 
-const store = new Store(join(cfg.agentHome, 'runner.db'));
+mkdirSync(cfg.stateHome, { recursive: true, mode: 0o700 });
+const store = new Store(join(cfg.stateHome, 'runner.db'));
 for (const t of store.failOrphans()) console.log(`[runner] task ${t.id} was running at shutdown → failed`);
 
 const keeper = new ChromeKeeper(homedir());
@@ -31,6 +32,8 @@ let scheduler: Scheduler;
 const spawner = processSpawner((kill) => scheduler.registerKill(kill));
 scheduler = new Scheduler(store, async (task, input) => {
   await keeper.ensure();
+  // cancelled while Chrome was starting: don't spawn claude for it
+  if (store.get(task.id)?.status !== 'running') return { kind: 'error', sessionId: null, reason: 'cancelled', auth: false };
   console.log(`[runner] task ${task.id} ${input.resume ? 'resumes' : 'starts'}`);
   return runClaude(spawner, { ...input, taskId: task.id, workspace: cfg.agentHome, localUrl, oauthToken: cfg.oauthToken });
 });

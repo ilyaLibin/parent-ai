@@ -40,8 +40,12 @@ export function createBrowserTools(deps: BrowserDeps = realDeps) {
       if (!deps.configured()) return { success: false, error: 'Browser agent is not set up' };
       const task = typeof args.task === 'string' ? args.task.trim() : '';
       if (!task) return { success: false, error: 'task is required' };
-      const chatId = ctx.chatId ?? deps.ownerChat();
-      if (!chatId) return { success: false, error: 'No chat to report to (TELEGRAM_CHAT_ID unset)' };
+      // The browser holds the owner's logins: only the owner's chat (or a scheduled task,
+      // which has no chat) may use it, and it always reports to the owner.
+      const owner = deps.ownerChat();
+      if (!owner) return { success: false, error: 'No chat to report to (TELEGRAM_CHAT_ID unset)' };
+      if (ctx.chatId && ctx.chatId !== owner) return { success: false, error: 'Only the owner can use the browser agent' };
+      const chatId = owner;
       try {
         const t = await deps.submit(chatId, task);
         return { success: true, taskId: t.id, status: t.status, note: 'Started. The browser agent will report in this chat.' };

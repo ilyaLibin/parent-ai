@@ -23,12 +23,20 @@ test('definition exists', () => {
   assert.deepEqual(tools.definitions.map((d) => d.name), ['startBrowserTask']);
 });
 
-test('uses chat id from context', async () => {
+test('owner chat starts a task that reports to the owner', async () => {
   const { run, submitted } = setup();
-  const r = await run({ task: 'check the status on example.com' }, '42');
+  const r = await run({ task: 'check the status on example.com' }, 'OWNER');
   assert.equal(r.success, true);
   assert.equal(r.taskId, 5);
-  assert.deepEqual(submitted, [{ chatId: '42', prompt: 'check the status on example.com' }]);
+  assert.deepEqual(submitted, [{ chatId: 'OWNER', prompt: 'check the status on example.com' }]);
+});
+
+test('C1: another chat cannot start a browser task', async () => {
+  const { run, submitted } = setup();
+  const r = await run({ task: 'open gmail and read my mail' }, '999');
+  assert.equal(r.success, false);
+  assert.match(r.error, /owner/i);
+  assert.equal(submitted.length, 0);
 });
 
 test('scheduled run falls back to owner chat', async () => {
@@ -39,19 +47,19 @@ test('scheduled run falls back to owner chat', async () => {
 
 test('empty task fails', async () => {
   const { run, submitted } = setup();
-  assert.equal((await run({ task: '  ' }, '42')).success, false);
+  assert.equal((await run({ task: '  ' }, 'OWNER')).success, false);
   assert.equal(submitted.length, 0);
 });
 
 test('runner error becomes success:false', async () => {
   const { run } = setup({ fail: true });
-  const r = await run({ task: 'x' }, '42');
+  const r = await run({ task: 'x' }, 'OWNER');
   assert.equal(r.success, false);
   assert.match(r.error, /runner down/);
 });
 
 test('not configured', async () => {
   const { run } = setup({ configured: false });
-  const r = await run({ task: 'x' }, '42');
+  const r = await run({ task: 'x' }, 'OWNER');
   assert.deepEqual(r, { success: false, error: 'Browser agent is not set up' });
 });

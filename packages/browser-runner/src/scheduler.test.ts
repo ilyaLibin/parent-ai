@@ -111,3 +111,45 @@ test('cancel kills the running child and starts the next', async () => {
   assert.ok(!store.events(0).some((e) => e.type === 'failed'));
   assert.equal(store.get(b.id)!.status, 'running');
 });
+
+test('I1: an answer that arrives before the asking run exits is resumed, not lost', async () => {
+  const { store, sched, calls } = harness();
+  const a = sched.submit('42', 'a');
+  sched.ask(a.id, calls[0].input.secret, 'q?');
+  sched.reply(a.id, 'כן'); // claude is still ending its turn
+  calls[0].finish(ok('Waiting for the answer.', calls[0].input.sessionId));
+  await tick();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].input.prompt, 'כן');
+  assert.equal(calls[1].input.resume, calls[0].input.sessionId);
+  assert.ok(!store.events(0).some((e) => e.type === 'result'));
+});
+
+test('I2: the session id is fixed at the first start, so a restart can still resume', async () => {
+  const { store, sched, calls } = harness();
+  const a = sched.submit('42', 'a');
+  const sid = calls[0].input.sessionId;
+  assert.match(sid ?? '', /^[0-9a-f-]{36}$/);
+  assert.equal(calls[0].input.resume, undefined);
+  assert.equal(store.get(a.id)!.sessionId, sid); // stored before claude exits
+  sched.ask(a.id, calls[0].input.secret, 'q?');
+  // runner dies here; a new scheduler on the same store gets the reply
+  const calls2: any[] = [];
+  const { Scheduler } = await import('./scheduler.ts');
+  const s2 = new Scheduler(store, (t, input) => new Promise(() => calls2.push(input)));
+  s2.reply(a.id, 'כן');
+  assert.equal(calls2[0].resume, sid);
+  assert.equal(calls2[0].sessionId, undefined);
+});
+
+test('I7: a helper call after cancel does not revive the task', async () => {
+  const { store, sched, calls } = harness();
+  const a = sched.submit('42', 'a');
+  const secret = calls[0].input.secret;
+  sched.cancel(a.id);
+  assert.throws(() => sched.ask(a.id, secret, 'q?'), (e: any) => e.status === 403);
+  calls[0].finish(ok('x'));
+  await tick();
+  assert.equal(store.get(a.id)!.status, 'cancelled');
+  assert.ok(!store.events(0).some((e) => e.type === 'question'));
+});

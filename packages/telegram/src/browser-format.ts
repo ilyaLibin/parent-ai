@@ -58,3 +58,31 @@ export function parseCallback(data: string): { action: 'done' | 'stop'; taskId: 
   const m = data.match(/^bw:(done|stop):(\d+)$/);
   return m ? { action: m[1] as 'done' | 'stop', taskId: Number(m[2]) } : null;
 }
+
+export const TELEGRAM_LIMIT = 4000;
+
+/** Split at line breaks where possible; every part fits, and joined they equal the input. */
+export function splitText(text: string, max = TELEGRAM_LIMIT): string[] {
+  const parts: string[] = [];
+  let rest = text;
+  while (rest.length > max) {
+    let cut = rest.lastIndexOf('\n', max);
+    if (cut <= 0) cut = max;
+    else cut += 1; // keep the newline with the first part
+    parts.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  if (rest || !parts.length) parts.push(rest);
+  return parts;
+}
+
+/** A send error that will never succeed for this chat — drop the event instead of retrying forever. */
+export function dropOnSendError(code: number, description: string): boolean {
+  return code === 403 || (code === 400 && /chat not found|user is deactivated|chat_id is empty/i.test(description));
+}
+
+/** What to do with a reply, given the runner's answer (or 'error' when it can't be reached). */
+export function replyAction(status: number | 'error'): 'next' | 'continuing' | 'not_waiting' {
+  if (status === 'error' || status === 404) return 'next';
+  return status === 200 ? 'continuing' : 'not_waiting';
+}

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { eventMessage, parseCallback, type RunnerEvent } from './browser-format.js';
+import { eventMessage, parseCallback, splitText, replyAction, dropOnSendError, type RunnerEvent } from './browser-format.js';
 
 const ev = (type: RunnerEvent['type'], text: string, extra: Partial<RunnerEvent> = {}): RunnerEvent =>
   ({ seq: 1, taskId: 7, chatId: '42', type, text, ...extra });
@@ -35,4 +35,27 @@ test('parseCallback', () => {
   assert.deepEqual(parseCallback('bw:stop:12'), { action: 'stop', taskId: 12 });
   assert.equal(parseCallback('bw:done:x'), null);
   assert.equal(parseCallback('ci:3'), null);
+});
+
+test('I6: long text is split under the Telegram limit, nothing lost', () => {
+  const long = ('שורה ארוכה עם מידע\n').repeat(600); // ~11k chars
+  const parts = splitText(long, 4000);
+  assert.ok(parts.length >= 3);
+  assert.ok(parts.every((p) => p.length <= 4000));
+  assert.equal(parts.join(''), long);
+  assert.deepEqual(splitText('short', 4000), ['short']);
+});
+
+test('I6: only chat-level send errors drop an event', () => {
+  assert.equal(dropOnSendError(403, 'Forbidden: bot was blocked by the user'), true);
+  assert.equal(dropOnSendError(400, 'Bad Request: chat not found'), true);
+  assert.equal(dropOnSendError(400, 'Bad Request: message is too long'), false);
+  assert.equal(dropOnSendError(429, 'Too Many Requests'), false);
+});
+
+test('I5: reply routing — runner down passes the message on', () => {
+  assert.equal(replyAction(404), 'next');
+  assert.equal(replyAction('error'), 'next');
+  assert.equal(replyAction(200), 'continuing');
+  assert.equal(replyAction(409), 'not_waiting');
 });

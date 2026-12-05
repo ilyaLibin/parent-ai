@@ -5,8 +5,10 @@ browser tasks with `claude -p` on the owner's Claude subscription, serves the ph
 at `/browser/`, and exposes an API for the bot and api containers. See
 `docs/superpowers/specs/2026-12-04-browser-agent-design.md`.
 
-- Code: `~/parent-ai-runner` · Claude's workspace + state: `~/browser-agent`
-  (`CLAUDE.md`, `.mcp.json`, `bin/`, `chrome-profile/`, `downloads/`, `runner.db`, `runner.env`, `runner.log`)
+- Code: `~/parent-ai-runner`
+- Claude's workspace (its working directory): `~/browser-agent` — `CLAUDE.md`, `.mcp.json`, `bin/`, `downloads/` only
+- Runner state, never visible to Claude (it has no Read tool, and the files live outside its folder):
+  `~/.browser-runner` — `runner.env`, `runner.db`, `runner.log`, `chrome-profile/`
 - Ports: API + viewer `127.0.0.1:3060`; Chrome DevTools `127.0.0.1:9333` (only the agent profile is used)
 - Needs Node ≥ 23.6 (`/opt/homebrew/bin/node`), Google Chrome, Claude Code at `~/.local/bin/claude`.
 - Deploy: `MAC_MINI_HOST=ilyalibin@brain.local ./deploy.sh browser-runner` (not part of `all`).
@@ -17,9 +19,9 @@ at `/browser/`, and exposes an API for the bot and api containers. See
    ```bash
    ~/.local/bin/claude setup-token
    ```
-2. **`~/browser-agent/runner.env`** (mode 600), with the token from step 1 and a new random runner token:
+2. **`~/.browser-runner/runner.env`** (mode 600), with the token from step 1 and a new random runner token:
    ```bash
-   mkdir -p ~/browser-agent && umask 077 && cat > ~/browser-agent/runner.env <<'X'
+   mkdir -p -m 700 ~/.browser-runner && umask 077 && cat > ~/.browser-runner/runner.env <<'X'
    CLAUDE_CODE_OAUTH_TOKEN=<token from step 1>
    BROWSER_RUNNER_TOKEN=<openssl rand -hex 32>
    X
@@ -45,7 +47,7 @@ at `/browser/`, and exposes an API for the bot and api containers. See
 ## Checks
 
 ```bash
-tail -f ~/browser-agent/runner.log
+tail -f ~/.browser-runner/runner.log
 curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:3060/tasks?active=1
 ```
 

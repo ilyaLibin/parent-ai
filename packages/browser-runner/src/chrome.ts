@@ -10,8 +10,9 @@ export const CDP_PORT = 9333;
 export const CDP_HTTP = `http://127.0.0.1:${CDP_PORT}`;
 const CHROME_BIN = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
+/** Outside Claude's workspace: the profile holds the owner's cookies. */
 export function profileDir(home: string): string {
-  return join(home, 'browser-agent', 'chrome-profile');
+  return join(home, '.browser-runner', 'chrome-profile');
 }
 
 /** The endpoint is ours only if the process listening on it runs with our profile. */
