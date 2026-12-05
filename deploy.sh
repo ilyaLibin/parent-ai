@@ -17,8 +17,26 @@ REMOTE_DIR="${MAC_MINI_DIR:-~/parent-ai}"
 
 if [ -z "$SERVICE" ]; then
   echo "Usage: ./deploy.sh <service|all>"
-  echo "Services: listener, api, telegram, cron, dashboard, tts, fetcher, all"
+  echo "Services: listener, api, telegram, cron, dashboard, tts, fetcher, all, browser-runner (host service, not in all)"
   exit 1
+fi
+
+# The browser runner runs on the host (launchd), not in Docker.
+if [ "$SERVICE" = "browser-runner" ]; then
+  echo "=== Deploying browser-runner (host) ==="
+  rsync -a --delete --exclude node_modules packages/browser-runner/ "$MAC_MINI:parent-ai-runner/"
+  # Claude's workspace: update the checked-in files, keep profile, downloads, db, env and log.
+  rsync -a packages/browser-runner/agent/ "$MAC_MINI:browser-agent/"
+  ssh "$MAC_MINI" 'set -e
+    export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH
+    cd ~/parent-ai-runner && npm install --omit=dev --no-package-lock --no-audit --no-fund --silent
+    mkdir -p ~/browser-agent/downloads ~/Library/LaunchAgents
+    sed "s|__HOME__|$HOME|g" launchd/so.chia.browser-runner.plist > ~/Library/LaunchAgents/so.chia.browser-runner.plist
+    launchctl bootout gui/$(id -u)/so.chia.browser-runner 2>/dev/null || true
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/so.chia.browser-runner.plist
+    [ -f ~/browser-agent/runner.env ] || echo "  NOTE: ~/browser-agent/runner.env is missing — see packages/browser-runner/README.md"'
+  echo "  browser-runner deployed!"
+  exit 0
 fi
 
 if [ "$SERVICE" = "all" ]; then

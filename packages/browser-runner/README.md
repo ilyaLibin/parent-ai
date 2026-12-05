@@ -1,0 +1,53 @@
+# browser-runner
+
+Host-side service on the Mac mini (not Docker): keeps the agent's Chrome running, runs
+browser tasks with `claude -p` on the owner's Claude subscription, serves the phone live view
+at `/browser/`, and exposes an API for the bot and api containers. See
+`docs/superpowers/specs/2026-12-04-browser-agent-design.md`.
+
+- Code: `~/parent-ai-runner` · Claude's workspace + state: `~/browser-agent`
+  (`CLAUDE.md`, `.mcp.json`, `bin/`, `chrome-profile/`, `downloads/`, `runner.db`, `runner.env`, `runner.log`)
+- Ports: API + viewer `127.0.0.1:3060`; Chrome DevTools `127.0.0.1:9333` (only the agent profile is used)
+- Needs Node ≥ 23.6 (`/opt/homebrew/bin/node`), Google Chrome, Claude Code at `~/.local/bin/claude`.
+- Deploy: `MAC_MINI_HOST=ilyalibin@brain.local ./deploy.sh browser-runner` (not part of `all`).
+
+## One-time setup on the Mac mini
+
+1. **Claude login token** (in a terminal on the Mac mini, e.g. over Screen Sharing — it opens a browser):
+   ```bash
+   ~/.local/bin/claude setup-token
+   ```
+2. **`~/browser-agent/runner.env`** (mode 600), with the token from step 1 and a new random runner token:
+   ```bash
+   mkdir -p ~/browser-agent && umask 077 && cat > ~/browser-agent/runner.env <<'X'
+   CLAUDE_CODE_OAUTH_TOKEN=<token from step 1>
+   BROWSER_RUNNER_TOKEN=<openssl rand -hex 32>
+   X
+   ```
+3. **Server `.env`** (`~/parent-ai/.env`, read by the api and telegram containers — don't edit the compose file):
+   ```
+   BROWSER_RUNNER_URL=http://host.docker.internal:3060
+   BROWSER_RUNNER_TOKEN=<same runner token>
+   ```
+   then `docker compose up -d api telegram`.
+4. **nginx** — in both `server` blocks of `/opt/homebrew/etc/nginx/nginx.conf`, next to `location /logs/`:
+   ```nginx
+   location /browser/ {
+       proxy_pass http://127.0.0.1:3060;
+       proxy_http_version 1.1;
+       proxy_set_header Upgrade $http_upgrade;
+       proxy_set_header Connection "upgrade";
+       proxy_read_timeout 1h;
+   }
+   ```
+   then `nginx -t && nginx -s reload`.
+
+## Checks
+
+```bash
+tail -f ~/browser-agent/runner.log
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:3060/tasks?active=1
+```
+
+When the Claude token expires the bot says "החיבור של Claude פג" — repeat steps 1–2 and
+`launchctl kickstart -k gui/$(id -u)/so.chia.browser-runner`.
