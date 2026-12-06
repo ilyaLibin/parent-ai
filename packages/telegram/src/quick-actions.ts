@@ -24,6 +24,7 @@ const OTHER_COMMANDS = [
   { command: 'web', description: 'משימה באתר (סוכן הדפדפן)' },
   { command: 'browser', description: 'פתח את הדפדפן של הסוכן' },
   { command: 'webstop', description: 'עצור את משימת הדפדפן' },
+  { command: 'profile', description: 'הפרטים שלי לטפסים והזמנות (סוכן הדפדפן)' },
   { command: 'summary', description: 'סיכום כל הקבוצות' },
   { command: 'status', description: 'מצב המערכת' },
   { command: 'groups', description: 'קבוצות במעקב' },

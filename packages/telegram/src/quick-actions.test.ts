@@ -18,7 +18,7 @@ test('kids updates run the scheduled tasks by their exact names', () => {
 test('the command menu lists quick actions, then the other commands, without dead ones', () => {
   const list = botCommands().map((c) => c.command);
   for (const a of QUICK_ACTIONS) assert.ok(list.includes(a.command));
-  for (const c of ['recipes', 'web', 'browser', 'webstop', 'status']) assert.ok(list.includes(c), c);
+  for (const c of ['recipes', 'web', 'browser', 'webstop', 'profile', 'status']) assert.ok(list.includes(c), c);
   assert.ok(!list.includes('today') && !list.includes('report') && !list.includes('menu'));
   assert.equal(new Set(list).size, list.length);
 });

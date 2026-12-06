@@ -1,8 +1,10 @@
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
-import { writeFileSync, chmodSync } from 'node:fs';
+import { writeFileSync, chmodSync, existsSync, readFileSync } from 'node:fs';
 import type { Store } from './store.ts';
 import { HttpError, type Scheduler } from './scheduler.ts';
+
+const PROFILE_HEADER = '# Owner details (for forms and orders)\n\n';
 
 // HTTP API. Bearer routes are for the bot and api containers; /local/* is for the helper
 // commands Claude runs (per-run secret). `extra` lets the viewer serve /browser/.
@@ -128,12 +130,17 @@ export function createServer(deps: ServerDeps): http.Server {
       store.ack(num(body.upTo, 'upTo'));
       return send(res, 200, { ok: true });
     }
+    if (path === '/owner-profile' && method === 'GET') {
+      if (!deps.ownerProfilePath) throw new HttpError(404, 'not configured');
+      const raw = existsSync(deps.ownerProfilePath) ? readFileSync(deps.ownerProfilePath, 'utf8') : '';
+      return send(res, 200, { text: raw.replace(PROFILE_HEADER, '').trim() });
+    }
     if (path === '/owner-profile' && method === 'PUT') {
       if (!deps.ownerProfilePath) throw new HttpError(404, 'not configured');
       const body = await readJson(req);
       const text = typeof body.text === 'string' ? body.text.trim() : '';
       if (text.length > 4000) throw new HttpError(413, 'profile too long');
-      writeFileSync(deps.ownerProfilePath, `# Owner details (for forms and orders)\n\n${text}\n`, { mode: 0o600 });
+      writeFileSync(deps.ownerProfilePath, `${PROFILE_HEADER}${text}\n`, { mode: 0o600 });
       chmodSync(deps.ownerProfilePath, 0o600);
       return send(res, 200, { ok: true });
     }

@@ -11,7 +11,6 @@ const TASKS = [
 function setup(opts: { configured?: boolean; fail?: boolean; busy?: boolean } = {}) {
   const submitted: { chatId: string; prompt: string }[] = [];
   const messages: { taskId: number; text: string }[] = [];
-  const profiles: string[] = [];
   const tools = createBrowserTools({
     recent: async () => TASKS,
     message: async (taskId, text) => {
@@ -19,7 +18,6 @@ function setup(opts: { configured?: boolean; fail?: boolean; busy?: boolean } = 
       messages.push({ taskId, text });
       return 200;
     },
-    saveProfile: async (text) => { profiles.push(text); },
     submit: async (chatId, prompt) => {
       if (opts.fail) throw new Error('runner down');
       submitted.push({ chatId, prompt });
@@ -32,12 +30,12 @@ function setup(opts: { configured?: boolean; fail?: boolean; busy?: boolean } = 
     tools.implementations.startBrowserTask(args, { runId: 1, chatId }) as Promise<any>;
   const call = (name: string, args: Record<string, unknown>, chatId?: string) =>
     tools.implementations[name](args, { runId: 1, chatId }) as Promise<any>;
-  return { tools, run, call, submitted, messages, profiles };
+  return { tools, run, call, submitted, messages };
 }
 
 test('definition exists', () => {
   const { tools } = setup();
-  assert.deepEqual(tools.definitions.map((d) => d.name), ['startBrowserTask', 'listBrowserTasks', 'continueBrowserTask', 'saveBrowserProfile']);
+  assert.deepEqual(tools.definitions.map((d) => d.name), ['startBrowserTask', 'listBrowserTasks', 'continueBrowserTask']); // personal details stay with the browser agent (/profile), never with Gemini
 });
 
 test('owner chat starts a task that reports to the owner', async () => {
@@ -96,11 +94,10 @@ test('continueBrowserTask on a task that is still working says so', async () => 
 });
 
 test('browser follow-up tools are owner only', async () => {
-  const { call, messages, profiles } = setup();
+  const { call, messages } = setup();
   assert.equal((await call('continueBrowserTask', { taskId: 5, message: 'x' }, '999')).success, false);
   assert.equal((await call('listBrowserTasks', {}, '999')).success, false);
-  assert.equal((await call('saveBrowserProfile', { details: 'x' }, '999')).success, false);
-  assert.equal(messages.length + profiles.length, 0);
+  assert.equal(messages.length, 0);
 });
 
 test('listBrowserTasks returns recent tasks with their last report', async () => {
@@ -109,13 +106,6 @@ test('listBrowserTasks returns recent tasks with their last report', async () =>
   assert.equal(r.success, true);
   assert.deepEqual(r.tasks.map((t: any) => t.id), [5, 4]);
   assert.match(r.tasks[0].lastReport, /284.80/);
-});
-
-test('saveBrowserProfile stores the details for the browser agent', async () => {
-  const { call, profiles } = setup();
-  assert.equal((await call('saveBrowserProfile', { details: 'Name: X\nCity: Haifa' }, 'OWNER')).success, true);
-  assert.deepEqual(profiles, ['Name: X\nCity: Haifa']);
-  assert.equal((await call('saveBrowserProfile', { details: ' ' }, 'OWNER')).success, false);
 });
 
 test('formatBrowserContext lists recent tasks for the chat agent, empty when none', () => {

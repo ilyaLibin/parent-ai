@@ -29,6 +29,8 @@ export const events = async (after: number) => (await json<{ events: RunnerEvent
 export const ack = async (upTo: number) => void (await json(await call('/events/ack', 'POST', { upTo })));
 export const taskMessage = async (taskId: number, messageId: number) =>
   void (await json(await call(`/tasks/${taskId}/message-ids`, 'POST', { messageId })));
+export const getProfile = async () => (await json<{ text: string }>(await call('/owner-profile'))).text;
+export const setProfile = async (text: string) => void (await json(await call('/owner-profile', 'PUT', { text })));
 export const viewerLink = async () => (await json<{ url: string }>(await call('/viewer-links', 'POST'))).url;
 
 /** 200 continuing, 404 not a browser task message, 409 the task is still working. */

@@ -97,4 +97,5 @@ test('a reply to any task message continues it; recent tasks; owner profile', as
   assert.equal((await call('/owner-profile', { method: 'PUT', body: JSON.stringify({ text: 'Name: Test' }) })).status, 200);
   assert.match(readFileSync(join(dir, 'OWNER.md'), 'utf8'), /Name: Test/);
   assert.equal(statSync(join(dir, 'OWNER.md')).mode & 0o777, 0o600);
+  assert.deepEqual(await (await call('/owner-profile')).json(), { text: 'Name: Test' });
 });

@@ -45,6 +45,3 @@ export async function messageBrowserTask(taskId: number, text: string): Promise<
   return (await call(`/tasks/${taskId}/messages`, { method: 'POST', body: { text } })).status;
 }
 
-export async function saveBrowserOwnerProfile(text: string): Promise<void> {
-  await ok(await call('/owner-profile', { method: 'PUT', body: { text } }));
-}

@@ -1,20 +1,20 @@
 import type { FunctionDeclaration } from '@google/genai';
 import type { ToolContext } from './kavanu.tools.js';
 import {
-  browserRunnerConfigured, messageBrowserTask, recentBrowserTasks, saveBrowserOwnerProfile, submitBrowserTask,
+  browserRunnerConfigured, messageBrowserTask, recentBrowserTasks, submitBrowserTask,
   type BrowserTaskSummary,
 } from '../services/browser-runner.client.js';
 
 // The browser agent (Claude Code + Chrome on the Mac mini): start a task, see recent ones,
-// continue one (same Claude session, same browser state), and keep the owner's details it
-// uses for forms. It reports back in Telegram by itself; everything goes to the owner only.
+// continue one (same Claude session, same browser state). It reports back in Telegram by itself;
+// everything goes to the owner only. The owner's personal details for forms live only with the
+// browser agent (bot /profile → OWNER.md on the Mac mini) and never pass through Gemini.
 
 export interface BrowserDeps {
   submit: (chatId: string, prompt: string) => Promise<{ id: number; status: string }>;
   recent: () => Promise<BrowserTaskSummary[]>;
   /** 200 sent, 409 still working, 404 no such task. */
   message: (taskId: number, text: string) => Promise<number>;
-  saveProfile: (text: string) => Promise<void>;
   ownerChat: () => string | undefined;
   configured: () => boolean;
 }
@@ -25,7 +25,6 @@ const realDeps: BrowserDeps = {
   submit: submitBrowserTask,
   recent: () => recentBrowserTasks(LIST_WINDOW_MS, 5),
   message: messageBrowserTask,
-  saveProfile: saveBrowserOwnerProfile,
   ownerChat: () => process.env.TELEGRAM_CHAT_ID,
   configured: browserRunnerConfigured,
 };
@@ -59,16 +58,6 @@ const definitions: FunctionDeclaration[] = [
         message: { type: 'string', description: 'The follow-up, in the user\'s language, complete.' },
       },
       required: ['taskId', 'message'],
-    },
-  },
-  {
-    name: 'saveBrowserProfile',
-    description:
-      'Save the owner\'s details the browser agent uses to fill delivery and contact fields (name, address with floor/apartment, phone, email…). Replaces the whole profile — pass everything, merged with what was saved before. Use it when the user gives such details for orders or forms. Never put passwords or card numbers here.',
-    parametersJsonSchema: {
-      type: 'object' as const,
-      properties: { details: { type: 'string', description: 'All the details, one per line.' } },
-      required: ['details'],
     },
   },
 ];
@@ -154,18 +143,6 @@ export function createBrowserTools(deps: BrowserDeps = realDeps) {
       }
     },
 
-    async saveBrowserProfile(args, ctx) {
-      const g = guard(ctx);
-      if ('error' in g) return { success: false, error: g.error };
-      const details = typeof args.details === 'string' ? args.details.trim() : '';
-      if (!details) return { success: false, error: 'details are required' };
-      try {
-        await deps.saveProfile(details);
-        return { success: true };
-      } catch (err) {
-        return fail(err);
-      }
-    },
   };
   return { definitions, implementations };
 }

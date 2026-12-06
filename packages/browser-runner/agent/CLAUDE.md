@@ -42,6 +42,8 @@ is probably on their phone. You cannot talk to them directly — only through th
 
 ## The owner's details
 Use these to fill delivery and contact fields in forms and checkouts. Still ask before paying or
-submitting an order. If a field you need isn't here, ask with `bin/ask`.
+submitting an order. If a field you need isn't here, ask with `bin/ask`. Don't repeat these
+details in your messages or final report (say "your details" instead) — the owner knows them, and
+the reports are shown to other assistants. The owner changes them with /profile in the bot.
 
 @OWNER.md

@@ -39,6 +39,22 @@ browserFeature.command('webstop', async (ctx, next) => {
   await ctx.reply('עצרתי את המשימה.');
 });
 
+// The owner's details for forms and orders (name, address, phone, email). They go straight to
+// the runner's OWNER.md, which only the browser agent reads — never through the Gemini agent.
+browserFeature.command('profile', async (ctx, next) => {
+  if (!runner.browserConfigured() || !owner(ctx.chat.id)) return next();
+  const text = ctx.match.trim();
+  if (!text) {
+    const current = await runner.getProfile();
+    return ctx.reply(current
+      ? `הפרטים שסוכן הדפדפן משתמש בהם:\n\n${current}\n\nלהחלפה: /profile ואחריו כל הפרטים, שורה לכל פרט.`
+      : 'אין פרטים שמורים. שלח /profile ואחריו שם, כתובת, טלפון ואימייל, שורה לכל פרט.');
+  }
+  if (text.length > 4000) return ctx.reply('ארוך מדי.');
+  await runner.setProfile(text);
+  await ctx.reply('נשמר. סוכן הדפדפן ישתמש בפרטים האלה בטפסים ובהזמנות (ועדיין ישאל לפני תשלום).');
+});
+
 browserFeature.on('callback_query:data', async (ctx, next) => {
   const cb = parseCallback(ctx.callbackQuery.data);
   if (!cb || !runner.browserConfigured() || !ctx.chat || !owner(ctx.chat.id)) return next();
