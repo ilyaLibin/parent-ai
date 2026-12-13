@@ -12,24 +12,24 @@ export interface QuickAction {
 }
 
 export const QUICK_ACTIONS: QuickAction[] = [
-  { command: 'aviv', label: 'עדכוני אביב', description: 'עדכוני אביב (משימות מהקבוצות)', run: { kind: 'task', name: 'Aviv - Action items' } },
-  { command: 'gal', label: 'עדכוני גל', description: 'עדכוני גל (משימות מהקבוצות)', run: { kind: 'task', name: 'Gal - action items' } },
-  { command: 'galday', label: 'סיכום יום גל', description: 'סיכום היום של גל', run: { kind: 'task', name: 'gal-daily-summary' } },
-  { command: 'reminders', label: 'תזכורות', description: 'תזכורות להיום', run: { kind: 'task', name: 'Daily Reminders' } },
-  { command: 'harel', label: 'דוח הראל', description: 'דוח חיסכון הראל', run: { kind: 'harel' } },
+  { command: 'aviv', label: 'עדכוני אביב', description: '👦 עדכוני אביב (משימות מהקבוצות)', run: { kind: 'task', name: 'Aviv - Action items' } },
+  { command: 'gal', label: 'עדכוני גל', description: '👧 עדכוני גל (משימות מהקבוצות)', run: { kind: 'task', name: 'Gal - action items' } },
+  { command: 'galday', label: 'סיכום יום גל', description: '📝 סיכום היום של גל', run: { kind: 'task', name: 'gal-daily-summary' } },
+  { command: 'reminders', label: 'תזכורות', description: '⏰ תזכורות להיום', run: { kind: 'task', name: 'Daily Reminders' } },
+  { command: 'harel', label: 'דוח הראל', description: '💰 דוח חיסכון הראל', run: { kind: 'harel' } },
 ];
 
 const OTHER_COMMANDS = [
-  { command: 'recipes', description: 'פיד המתכונים' },
-  { command: 'kids', description: 'מה עושים עם הילדים (רעיונות מסרטונים)' },
-  { command: 'collections', description: 'האוספים (מקומות, ציוד, רעיונות מסרטונים)' },
-  { command: 'web', description: 'משימה באתר (סוכן הדפדפן)' },
-  { command: 'browser', description: 'פתח את הדפדפן של הסוכן' },
-  { command: 'webstop', description: 'עצור את משימת הדפדפן' },
-  { command: 'profile', description: 'הפרטים שלי לטפסים והזמנות (סוכן הדפדפן)' },
-  { command: 'summary', description: 'סיכום כל הקבוצות' },
-  { command: 'status', description: 'מצב המערכת' },
-  { command: 'groups', description: 'קבוצות במעקב' },
+  { command: 'recipes', description: '🍽 פיד המתכונים' },
+  { command: 'kids', description: '🧸 מה עושים עם הילדים' },
+  { command: 'collections', description: '📍 האוספים (מקומות, ציוד, רעיונות)' },
+  { command: 'web', description: '🌐 משימה באתר (סוכן הדפדפן)' },
+  { command: 'browser', description: '🖥 פתח את הדפדפן של הסוכן' },
+  { command: 'webstop', description: '⛔ עצור את משימת הדפדפן' },
+  { command: 'profile', description: '🪪 הפרטים שלי לטפסים' },
+  { command: 'summary', description: '💬 סיכום כל הקבוצות' },
+  { command: 'status', description: '🩺 מצב המערכת' },
+  { command: 'groups', description: '👥 קבוצות במעקב' },
 ];
 
 export function quickByCommand(command: string): QuickAction | undefined {

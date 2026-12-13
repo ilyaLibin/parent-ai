@@ -22,3 +22,7 @@ test('the command menu lists quick actions, then the other commands, without dea
   assert.ok(!list.includes('today') && !list.includes('report') && !list.includes('menu'));
   assert.equal(new Set(list).size, list.length);
 });
+
+test('every command in the menu starts with an icon', () => {
+  for (const c of botCommands()) assert.match(c.description, /^\p{Extended_Pictographic}/u, c.command);
+});
