@@ -7,6 +7,7 @@ import {
   ITEM_STATUSES, type ItemInput, type Item,
 } from '@parent-ai/shared';
 import { ingestReel, sourceDir, CollectError } from '../services/collect.service.js';
+import { collectionFeed } from '../services/collect.feed.js';
 import { RecipeImportError, fetcherIgLogin } from '../services/fetcher.client.js';
 import { autoRelogin } from '../services/instagram.relogin.js';
 
@@ -77,6 +78,19 @@ collections.post('/collections', async (c) => {
     description: typeof b.description === 'string' ? b.description : null,
     meta: b.meta && typeof b.meta === 'object' ? (b.meta as Record<string, unknown>) : undefined,
   }), 201);
+});
+
+/**
+ * Swipe feed of items for the Mini App (dashboard /ideas): ?kind=kids (all collections of
+ * that kind), or ?c=<id>; without either, everything. Rejected items are left out.
+ */
+collections.get('/collections/feed', (c) => {
+  const cid = c.req.query('c');
+  return c.json(collectionFeed({
+    kind: c.req.query('kind') || undefined,
+    collectionId: cid && /^\d+$/.test(cid) ? Number(cid) : undefined,
+    seed: c.req.query('seed') || 'feed',
+  }));
 });
 
 collections.get('/collections/:id', (c) => {

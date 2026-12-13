@@ -28,6 +28,7 @@ import { googleToolDefinitions, googleToolImplementations } from './google.tools
 import { browserToolDefinitions, browserToolImplementations } from './browser.tools.js';
 import { harelToolDefinitions, harelToolImplementations } from './harel.tools.js';
 import { recipeToolDefinitions, recipeToolImplementations } from './recipe.tools.js';
+import { collectionToolDefinitions, collectionToolImplementations } from './collection.tools.js';
 
 const FAMILY_TIMEZONE = 'Asia/Jerusalem';
 
@@ -426,6 +427,7 @@ export const toolDefinitions: FunctionDeclaration[] = [
   ...browserToolDefinitions,
   ...harelToolDefinitions,
   ...recipeToolDefinitions,
+  ...collectionToolDefinitions,
 ];
 
 const toolImplementations: Record<string, (args: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>> = {
@@ -720,6 +722,7 @@ const toolImplementations: Record<string, (args: Record<string, unknown>, ctx: T
   ...browserToolImplementations,
   ...harelToolImplementations,
   ...recipeToolImplementations,
+  ...collectionToolImplementations,
 };
 
 export async function executeTool(name: string, args: Record<string, unknown>, ctx: ToolContext = {}): Promise<unknown> {

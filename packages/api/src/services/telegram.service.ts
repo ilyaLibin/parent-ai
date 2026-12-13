@@ -95,6 +95,11 @@ export async function sendTelegramPlain(text: string): Promise<void> {
   await sendRaw({ text });
 }
 
+/** Plain text with one button that opens a Telegram Mini App (https only, private chat). */
+export async function sendTelegramWebApp(text: string, buttonText: string, url: string): Promise<void> {
+  await sendRaw({ text, reply_markup: { inline_keyboard: [[{ text: buttonText, web_app: { url } }]] } });
+}
+
 /** Plain text with inline buttons, e.g. ci:<id> checklist rows handled by the bot. */
 export async function sendTelegramWithKeyboard(text: string, inlineKeyboard: InlineKeyboard): Promise<void> {
   await sendRaw({ text, reply_markup: { inline_keyboard: inlineKeyboard } });

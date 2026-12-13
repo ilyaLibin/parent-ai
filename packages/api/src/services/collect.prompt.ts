@@ -74,6 +74,9 @@ The owner's note with this link (may be empty — then decide yourself): ${p.hin
      parking, quantity, material, cost. Only what you actually saw, heard or verified.
    - Titles: places by their real name as it appears on maps (original language); products by
      name/brand. "summary": 1–2 sentences in Hebrew. "tags": a few short Hebrew tags.
+   - Things to do with children (activities, outings, crafts, games) that aren't for a specific
+     trip go to a collection of kind "kids". Tag anything good for children with exactly "עם ילדים"
+     (in any collection), so the family's kids feed finds it.
    - "sourceNote": where in the reel it appears / what was said about it (Hebrew, short).
 
 ## Answer
