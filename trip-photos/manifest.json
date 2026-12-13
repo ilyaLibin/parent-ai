@@ -320,5 +320,37 @@
     "image_url": "https://upload.wikimedia.org/wikipedia/commons/1/19/Ho%C5%99ick%C3%A9_trubi%C4%8Dky.JPG?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
     "author": "Hadonos",
     "license": "Public domain"
+  },
+  {
+    "id": "bobova-draha-janov",
+    "file": "bobova-draha-janov.jpg",
+    "source_page_url": "https://bobovadrahajizerky.cz/galerie/",
+    "image_url": "https://bobovadrahajizerky.cz/wp-content/uploads/2024/05/VZA_7376_Realistic.jpg",
+    "author": "unknown (official/tourism site)",
+    "license": "unknown/official site"
+  },
+  {
+    "id": "zipline-labska-spindl",
+    "file": "zipline-labska-spindl.jpg",
+    "source_page_url": "https://www.yellow-point.cz/sportovni-aktivity/spindleruv-mlyn/zip-line_3/",
+    "image_url": "https://www.yellow-point.cz/media/thumbs/zip%20line%2002_large.jpeg",
+    "author": "unknown (official/tourism site)",
+    "license": "unknown/official site"
+  },
+  {
+    "id": "spindl-summer-lifts",
+    "file": "spindl-summer-lifts.jpg",
+    "source_page_url": "https://www.kudyznudy.cz/aktivity/lanova-draha-medvedin",
+    "image_url": "https://cdn.kudyznudy.cz/files/13/13596d2a-52c7-4eef-9b75-669faa4e5ba8.jpg?v=20261002060334",
+    "author": "unknown (official/tourism site)",
+    "license": "unknown/official site"
+  },
+  {
+    "id": "jizera-canoe-mala-skala",
+    "file": "jizera-canoe-mala-skala.jpg",
+    "source_page_url": "https://www.kudyznudy.cz/aktivity/zluta-plovarna-lanove-centrum-a-sportovne-rekrea",
+    "image_url": "https://cdn.kudyznudy.cz/files/2d/2dd5c6e4-1d7b-4cbc-ae74-1ee86fa70427.webp?v=20261020195512",
+    "author": "unknown (official/tourism site)",
+    "license": "unknown/official site"
   }
 ]
