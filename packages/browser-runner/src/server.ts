@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { writeFileSync, chmodSync, existsSync, readFileSync } from 'node:fs';
 import type { Store } from './store.ts';
 import { HttpError, type Scheduler } from './scheduler.ts';
+import { FILE_RE, type Analyzer } from './analyze.ts';
 
 const PROFILE_HEADER = '# Owner details (for forms and orders)\n\n';
 
@@ -19,19 +20,26 @@ export interface ServerDeps {
   extra?: (req: http.IncomingMessage, res: http.ServerResponse) => boolean;
   /** The owner's details file Claude's CLAUDE.md imports (~/browser-agent/OWNER.md). */
   ownerProfilePath?: string;
+  /** Reel analysis for collections (no browser). */
+  analyzer?: Analyzer;
 }
+
+const ANALYZE_MAX_BYTES = 40 * 1024 * 1024;
 
 function send(res: http.ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(body));
 }
 
-async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
-  let raw = '';
+async function readJson(req: http.IncomingMessage, maxBytes = 100_000): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
   for await (const chunk of req) {
-    raw += chunk;
-    if (raw.length > 100_000) throw new HttpError(413, 'body too large');
+    size += (chunk as Buffer).length;
+    if (size > maxBytes) throw new HttpError(413, 'body too large');
+    chunks.push(chunk as Buffer);
   }
+  const raw = Buffer.concat(chunks).toString('utf8');
   if (!raw) return {};
   try {
     const v = JSON.parse(raw);
@@ -143,6 +151,24 @@ export function createServer(deps: ServerDeps): http.Server {
       writeFileSync(deps.ownerProfilePath, `${PROFILE_HEADER}${text}\n`, { mode: 0o600 });
       chmodSync(deps.ownerProfilePath, 0o600);
       return send(res, 200, { ok: true });
+    }
+    if (path === '/analyze' && method === 'POST') {
+      if (!deps.analyzer) throw new HttpError(404, 'not configured');
+      const body = await readJson(req, ANALYZE_MAX_BYTES);
+      const prompt = str(body.prompt, 'prompt');
+      const files = Array.isArray(body.files) ? body.files : [];
+      if (files.length > 40) throw new HttpError(400, 'too many files');
+      const decoded = files.map((f: { name?: unknown; data?: unknown }) => {
+        if (typeof f?.name !== 'string' || !FILE_RE.test(f.name) || typeof f.data !== 'string') throw new HttpError(400, 'bad file');
+        return { name: f.name, data: Buffer.from(f.data, 'base64') };
+      });
+      return send(res, 201, deps.analyzer.submit(prompt, decoded));
+    }
+    const am = path.match(/^\/analyze\/([0-9a-f-]{36})$/);
+    if (am && method === 'GET') {
+      const job = deps.analyzer?.get(am[1]);
+      if (!job) throw new HttpError(404, 'no such job');
+      return send(res, 200, job);
     }
     if (path === '/viewer-links' && method === 'POST') {
       const token = store.issueViewerToken(VIEWER_TTL_MS);

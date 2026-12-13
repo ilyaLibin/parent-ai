@@ -45,3 +45,21 @@ export async function messageBrowserTask(taskId: number, text: string): Promise<
   return (await call(`/tasks/${taskId}/messages`, { method: 'POST', body: { text } })).status;
 }
 
+
+// --- reel analysis for collections (no browser; see browser-runner src/analyze.ts) ---
+
+export interface AnalysisJob {
+  id: string;
+  status: 'queued' | 'running' | 'done' | 'failed';
+  text?: string;
+  error?: string;
+  auth?: boolean;
+}
+
+export async function submitAnalysis(prompt: string, files: { name: string; data: string }[]): Promise<AnalysisJob> {
+  return (await (await ok(await call('/analyze', { method: 'POST', body: { prompt, files }, timeoutMs: 60_000 }))).json()) as AnalysisJob;
+}
+
+export async function getAnalysis(id: string): Promise<AnalysisJob> {
+  return (await (await ok(await call(`/analyze/${encodeURIComponent(id)}`))).json()) as AnalysisJob;
+}

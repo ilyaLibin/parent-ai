@@ -63,7 +63,7 @@ async function job<T>(path: string, body: unknown): Promise<T> {
 // The fetcher parses untrusted media, so treat what it returns as untrusted too: the
 // paths are joined onto FETCH_TMP_DIR, and must stay inside the job's own folder.
 const JOB_ID = /^[0-9a-f]{32}$/;
-const JOB_FILE = /^[a-z0-9-]+\.(jpg|mp4)$/;
+const JOB_FILE = /^[a-z0-9-]+\.(jpg|mp4|mp3)$/;
 
 function inJob(jobId: string, rel: string, file?: string): boolean {
   const [dir, name, ...rest] = rel.split('/');
@@ -83,6 +83,24 @@ export function checkMedia(jobId: string, m: FetcherMedia): FetcherMedia {
   }
   return m;
 }
+
+export interface FetcherAnalysisMedia {
+  frames: { file: string; tSec: number }[]; // "<jobId>/t-<ms>.jpg"
+  audio: string | null; // "<jobId>/audio.mp3", null when the reel has no sound
+}
+
+const FRAME_FILE = /^t-\d{1,9}\.jpg$/;
+
+export function checkAnalysisMedia(jobId: string, m: FetcherAnalysisMedia): FetcherAnalysisMedia {
+  if (!Array.isArray(m.frames)) throw new RecipeImportError('unavailable');
+  const frames = m.frames.filter((f) => f && typeof f.file === 'string' && inJob(jobId, f.file) && FRAME_FILE.test(f.file.split('/')[1]))
+    .map((f) => ({ file: f.file, tSec: typeof f.tSec === 'number' ? f.tSec : 0 }));
+  const audio = typeof m.audio === 'string' && inJob(jobId, m.audio, 'audio.mp3') ? m.audio : null;
+  return { frames, audio };
+}
+
+export const fetcherAnalysisMedia = async (url: string, jobId: string) =>
+  checkAnalysisMedia(jobId, await job<FetcherAnalysisMedia>('/analysis-media', { url, jobId }));
 
 export const fetcherMetadata = async (url: string) => checkMetadata(await job<FetcherMetadata>('/metadata', { url }));
 export const fetcherMedia = async (url: string, jobId: string) => checkMedia(jobId, await job<FetcherMedia>('/media', { url, jobId }));

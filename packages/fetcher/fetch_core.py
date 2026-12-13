@@ -308,3 +308,74 @@ def normalize_video(video):
             os.remove(out)
         raise FetchError('unavailable', None, 'normalize failed')
     os.replace(out, video)
+
+
+# --- collection analysis: dense frames + audio ---------------------
+
+ANALYSIS_MAX_FRAMES = 24
+ANALYSIS_MIN_INTERVAL_SEC = 1.5
+ANALYSIS_FRAME_WIDTH = 640
+
+
+def frame_times(duration):
+    """Evenly spaced times (sec) for the analysis frames, mid-interval so the first frame
+    isn't the black/title opening: at most ANALYSIS_MAX_FRAMES, at least 1.5 s apart."""
+    if not duration or duration <= 0:
+        return []
+    interval = max(ANALYSIS_MIN_INTERVAL_SEC, duration / ANALYSIS_MAX_FRAMES)
+    times = []
+    t = interval / 2
+    while t < duration and len(times) < ANALYSIS_MAX_FRAMES:
+        times.append(round(t, 1))
+        t += interval
+    return times
+
+
+def frame_name(t):
+    return f't-{int(round(t * 1000))}.jpg'
+
+
+def extract_dense_frames(job_dir, video, duration):
+    duration = duration or probe_duration(video)
+    frames = []
+    for t in frame_times(duration):
+        name = frame_name(t)
+        out = os.path.join(job_dir, name)
+        r = subprocess.run(
+            ['ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-ss', f'{t:.2f}', '-i', video, '-frames:v', '1',
+             '-vf', f"scale='min({ANALYSIS_FRAME_WIDTH},iw)':-2", '-q:v', '4', out],
+            capture_output=True, timeout=60,
+        )
+        if r.returncode == 0 and os.path.exists(out):
+            frames.append({'file': name, 'tSec': t})
+    return frames
+
+
+AUDIO_BITRATE = '32k'  # speech only; keeps a 10-minute reel near 2.5 MB
+
+
+def extract_audio(job_dir, video):
+    """Mono low-bitrate MP3 of the reel's sound for transcription, or None (no audio track)."""
+    out = os.path.join(job_dir, 'audio.mp3')
+    r = subprocess.run(
+        ['ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-i', video, '-vn', '-ac', '1', '-ar', '16000',
+         '-c:a', 'libmp3lame', '-b:a', AUDIO_BITRATE, out],
+        capture_output=True, timeout=120,
+    )
+    if r.returncode != 0 or not os.path.exists(out) or os.path.getsize(out) < 1000:
+        if os.path.exists(out):
+            os.remove(out)
+        return None
+    return 'audio.mp3'
+
+
+def fetch_for_analysis(url, site, cookie_file, job_dir):
+    """Download the reel, take frames every few seconds and pull out its audio (the api has
+    it transcribed). The video is not normalized — it isn't kept."""
+    info = _run_ydl(url, site, _ydl_opts(cookie_file, job_dir), download=True)
+    files = [f for f in os.listdir(job_dir) if f.startswith('video.')]
+    if not files:
+        raise FetchError('unavailable', site, 'no video file downloaded')
+    video = os.path.join(job_dir, files[0])
+    frames = extract_dense_frames(job_dir, video, info.get('duration'))
+    return {'frames': frames, 'audio': extract_audio(job_dir, video)}

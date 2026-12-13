@@ -250,6 +250,85 @@ db.exec(`
   CREATE VIRTUAL TABLE IF NOT EXISTS recipes_fts USING fts5(
     title, summary, ingredients, tags, tokenize = 'unicode61'
   );
+
+  -- Collections: open-ended lists built from reels (a trip, kids' activities, gear, DIY…).
+  -- Queries in collections.ts. A collection's description is also the instruction Claude
+  -- follows when it analyzes a reel for it. Free-form data goes in the *_json columns.
+  CREATE TABLE IF NOT EXISTS collections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL DEFAULT 'other',
+    description TEXT,
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  -- One row per analyzed reel (or other link). Frames live in <data>/collections/sources/<id>/.
+  CREATE TABLE IF NOT EXISTS collection_sources (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    url TEXT NOT NULL UNIQUE,
+    site TEXT NOT NULL,
+    source_id TEXT,
+    author TEXT,
+    caption TEXT,
+    transcript TEXT,
+    duration_sec INTEGER,
+    hint TEXT,
+    note TEXT,
+    frames_json TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_collection_sources_sid ON collection_sources(site, source_id);
+  CREATE TABLE IF NOT EXISTS collection_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    type TEXT NOT NULL DEFAULT 'other',
+    title TEXT NOT NULL,
+    summary TEXT,
+    status TEXT NOT NULL DEFAULT 'idea',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    details_json TEXT NOT NULL DEFAULT '{}',
+    region TEXT,
+    address TEXT,
+    lat REAL,
+    lon REAL,
+    maps_url TEXT,
+    url TEXT,
+    cover_media_id INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_collection_items_coll ON collection_items(collection_id, type);
+  -- Which reels mention an item (a place can show up in several).
+  CREATE TABLE IF NOT EXISTS collection_item_sources (
+    item_id INTEGER NOT NULL REFERENCES collection_items(id) ON DELETE CASCADE,
+    source_id INTEGER NOT NULL REFERENCES collection_sources(id) ON DELETE CASCADE,
+    note TEXT,
+    PRIMARY KEY (item_id, source_id)
+  );
+  -- Images of an item: a frame of a source reel (source_id set) or a file of its own.
+  CREATE TABLE IF NOT EXISTS collection_item_media (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id INTEGER NOT NULL REFERENCES collection_items(id) ON DELETE CASCADE,
+    source_id INTEGER REFERENCES collection_sources(id) ON DELETE CASCADE,
+    file TEXT NOT NULL,
+    t_sec REAL,
+    caption TEXT,
+    UNIQUE (item_id, source_id, file)
+  );
+  -- Thumbs up/down (and a comment) per person: family, friends. voter is a free name.
+  CREATE TABLE IF NOT EXISTS collection_votes (
+    item_id INTEGER NOT NULL REFERENCES collection_items(id) ON DELETE CASCADE,
+    voter TEXT NOT NULL,
+    value INTEGER NOT NULL,
+    comment TEXT,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (item_id, voter)
+  );
+  -- rowid = collection_items.id; maintained in collections.ts.
+  CREATE VIRTUAL TABLE IF NOT EXISTS collection_items_fts USING fts5(
+    title, summary, tags, place, details, tokenize = 'unicode61'
+  );
 `);
 
 // Migrate: recipes.has_video — reel videos are kept for the feed (older rows have none).

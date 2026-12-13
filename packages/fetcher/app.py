@@ -19,7 +19,7 @@ from flask import Flask, jsonify, request, send_file
 
 from ig_login import LoginBusy, LoginManager, LoginRefused, PlaywrightDriver
 from fetch_core import (
-    SITES, FetchError, fetch_media, fetch_metadata, resolve_short_link,
+    SITES, FetchError, fetch_for_analysis, fetch_media, fetch_metadata, resolve_short_link,
     session_status, site_for_url, validate_cookies,
 )
 
@@ -95,9 +95,9 @@ def err(code, status=422, site=None):
     return jsonify(body), status
 
 
-def run_job(fn, url, site, job_dir):
+def run_job(fn, url, site, job_dir, **kwargs):
     """Run a yt-dlp job with a hard timeout and record the outcome for the Settings page."""
-    future = executor.submit(fn, url, site, cookie_path(site), job_dir)
+    future = executor.submit(fn, url, site, cookie_path(site), job_dir, **kwargs)
     try:
         result = future.result(timeout=JOB_TIMEOUT_SEC)
     except FutureTimeout:
@@ -167,6 +167,30 @@ def media():
     return jsonify({
         'video': f'{job_id}/{result["video"]}' if result['video'] else None,
         'frames': [f'{job_id}/{f}' for f in result['frames']],
+    })
+
+
+@app.post('/analysis-media')
+def analysis_media():
+    """For collections: frames every few seconds (t-<ms>.jpg) and the audio track (audio.mp3)."""
+    url, data = body_url()
+    job_id = data.get('jobId')
+    site = site_for_url(url)
+    if not site:
+        return err('unsupported_url', 400)
+    if not isinstance(job_id, str) or not JOB_ID_RE.match(job_id):
+        return err('bad_request', 400)
+    job_dir = os.path.join(TMP_DIR, job_id)
+    if not os.path.isdir(job_dir):
+        return err('bad_request', 400)
+    url = resolve_short_link(url)
+    try:
+        result = run_job(fetch_for_analysis, url, site, job_dir)
+    except FetchError as e:
+        return err(e.code, 422, e.site)
+    return jsonify({
+        'frames': [{'file': f'{job_id}/{f["file"]}', 'tSec': f['tSec']} for f in result['frames']],
+        'audio': f'{job_id}/{result["audio"]}' if result['audio'] else None,
     })
 
 

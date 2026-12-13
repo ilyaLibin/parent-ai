@@ -6,6 +6,7 @@ import { loadConfig } from './config.ts';
 import { Store } from './store.ts';
 import { Scheduler } from './scheduler.ts';
 import { processSpawner, runClaude } from './claude.ts';
+import { Analyzer } from './analyze.ts';
 import { ChromeKeeper } from './chrome.ts';
 import { LiveBrowser } from './live.ts';
 import { createServer } from './server.ts';
@@ -38,8 +39,10 @@ scheduler = new Scheduler(store, async (task, input) => {
   return runClaude(spawner, { ...input, taskId: task.id, workspace: cfg.agentHome, localUrl, oauthToken: cfg.oauthToken });
 });
 
+const analyzer = new Analyzer(processSpawner(), cfg.oauthToken);
+
 const server = createServer({
-  store, scheduler, token: cfg.token, viewerBase: cfg.viewerBase,
+  store, scheduler, token: cfg.token, viewerBase: cfg.viewerBase, analyzer,
   ownerProfilePath: join(cfg.agentHome, 'OWNER.md'),
   extra: viewerHttp(fileURLToPath(new URL('../public/', import.meta.url))),
 });

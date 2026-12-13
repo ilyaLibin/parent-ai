@@ -21,6 +21,7 @@ export const QUICK_ACTIONS: QuickAction[] = [
 
 const OTHER_COMMANDS = [
   { command: 'recipes', description: 'פיד המתכונים' },
+  { command: 'collections', description: 'האוספים (מקומות, ציוד, רעיונות מסרטונים)' },
   { command: 'web', description: 'משימה באתר (סוכן הדפדפן)' },
   { command: 'browser', description: 'פתח את הדפדפן של הסוכן' },
   { command: 'webstop', description: 'עצור את משימת הדפדפן' },

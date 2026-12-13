@@ -145,6 +145,46 @@ export async function getRecipeImage(id: number, file: string): Promise<Uint8Arr
   }
 }
 
+// --- Collections (reels analyzed by Claude into open-ended lists) ---
+
+export type CollectResult = ({ ok: true } & import('./collect-format.js').CollectView) | { ok: false; error: string; site?: string };
+
+const COLLECT_TIMEOUT_MS = 25 * 60_000; // download + transcript + Claude verifying places on the web
+
+export async function collectReel(url: string, hint: string | null, force: boolean): Promise<CollectResult> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/collect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, hint, force }),
+      signal: AbortSignal.timeout(COLLECT_TIMEOUT_MS),
+    });
+  } catch {
+    return { ok: false, error: 'api_down' };
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return { ok: false, error: data.error ?? 'unknown', site: data.site };
+  return { ok: true, ...data };
+}
+
+/** path: "/collection-media/<id>" as returned by the api. */
+export async function getCollectionImage(path: string): Promise<Uint8Array | null> {
+  if (!/^\/collection-media\/\d+$/.test(path)) return null;
+  try {
+    const res = await fetch(`${API_BASE}${path}`, { signal: AbortSignal.timeout(15_000) });
+    return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function listCollections(): Promise<{ id: number; name: string; kind: string; itemCount: number }[]> {
+  const res = await fetch(`${API_BASE}/collections`, { signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) throw new Error(`collections ${res.status}`);
+  return ((await res.json()) as { collections: { id: number; name: string; kind: string; itemCount: number }[] }).collections;
+}
+
 // --- Instagram re-login ---
 
 export interface IgLoginView {

@@ -177,3 +177,40 @@ def test_classify_checkpoint():
 
 def test_classify_login_beats_rate_limit():
     assert classify_error('rate-limit reached or login required') == 'login_required'
+
+
+def test_frame_times_spacing_and_cap():
+    from fetch_core import frame_times, frame_name
+    assert frame_times(None) == []
+    short = frame_times(6)
+    assert short == [0.8, 2.2, 3.8, 5.2]
+    long = frame_times(600)
+    assert len(long) == 24 and long[0] == 12.5
+    assert frame_name(12.5) == 't-12500.jpg'
+
+
+def test_fetch_for_analysis_frames_and_audio(tmp_path, monkeypatch):
+    import subprocess
+    import fetch_core
+    video = tmp_path / 'source.mp4'
+    subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=6:size=320x240:rate=10',
+                    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=6', '-shortest',
+                    '-pix_fmt', 'yuv420p', '-c:a', 'aac', str(video)], check=True)
+
+    def fake_ydl(url, site, opts, download):
+        (tmp_path / 'video.mp4').write_bytes(video.read_bytes())
+        return {'duration': 6}
+    monkeypatch.setattr(fetch_core, '_run_ydl', fake_ydl)
+    out = fetch_core.fetch_for_analysis('https://www.instagram.com/reel/x/', 'instagram', None, str(tmp_path))
+    assert len(out['frames']) == 4
+    assert all((tmp_path / f['file']).exists() for f in out['frames'])
+    assert out['audio'] == 'audio.mp3' and (tmp_path / 'audio.mp3').exists()
+
+
+def test_extract_audio_none_without_sound(tmp_path):
+    import subprocess
+    from fetch_core import extract_audio
+    video = tmp_path / 'v.mp4'
+    subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=2:size=160x120:rate=5',
+                    '-pix_fmt', 'yuv420p', str(video)], check=True)
+    assert extract_audio(str(tmp_path), str(video)) is None

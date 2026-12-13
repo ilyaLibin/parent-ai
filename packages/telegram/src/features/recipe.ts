@@ -3,6 +3,7 @@ import * as api from '../api-client.js';
 import { extractReelUrl, formatRecipeCard, errorMessage, RELOGIN_STARTED, PENDING_NOTE } from '../recipe-format.js';
 import { feedUrl, settingsUrl } from '../feed-url.js';
 import { queueForRelogin } from './ig-login.js';
+import { reelHint, wantsRecipe, formatCollectResult, collectErrorMessage } from '../collect-format.js';
 
 export const recipeFeature = new Composer();
 
@@ -48,10 +49,62 @@ export async function saveReel(tg: Api, chatId: number, url: string, force: bool
   }
 }
 
-// A shared Instagram/Facebook reel link is saved as a recipe instead of going to the
-// general agent. Must be registered before chatFeature.
+recipeFeature.command('collections', async (ctx) => {
+  try {
+    const list = await api.listCollections();
+    await ctx.reply(list.length
+      ? list.map((c) => `🗂 ${c.name} — ${c.itemCount} פריטים`).join('\n')
+      : 'אין עדיין אוספים. שלח קישור לרילס (אפשר עם מילה כמו "צ׳כיה") ו-Claude ישמור ממנו את המקומות והדברים.');
+  } catch {
+    await ctx.reply('לא הצלחתי לטעון את האוספים');
+  }
+});
+
+/**
+ * A reel for a collection: Claude (host runner) watches its frames + transcript and saves the
+ * places / products / ideas into a collection it picks (or the owner's note names). Falls back
+ * to the recipe importer when Claude says it's a recipe or the analyzer isn't set up.
+ */
+export async function collectReel(tg: Api, chatId: number, url: string, hint: string | null, force: boolean): Promise<void> {
+  console.log(`[bot] Collect${force ? ' (force)' : ''}: ${url}${hint ? ` — ${hint}` : ''}`);
+  const pending = await tg.sendMessage(chatId, '⏳ Claude מנתח את הסרטון… (כמה דקות)');
+  const done = () => tg.deleteMessage(chatId, pending.message_id).catch(() => undefined);
+  const result = await api.collectReel(url, hint, force);
+  if (!result.ok) {
+    if (result.error === 'analyzer_unavailable') {
+      await done();
+      return saveReel(tg, chatId, url, force);
+    }
+    console.warn(`[bot] Collect failed: ${result.error}${result.site ? ` (${result.site})` : ''}`);
+    const message = collectErrorMessage(result.error) ?? errorMessage(result.error, result.site).replace('בשמירת המתכון', 'בניתוח הסרטון');
+    await tg.editMessageText(chatId, pending.message_id, message, {
+      reply_markup: SETTINGS_ERRORS.has(result.error) ? settingsKeyboard() : undefined,
+    }).catch(() => tg.sendMessage(chatId, message));
+    return;
+  }
+  if (result.route === 'recipe') {
+    await done();
+    return saveReel(tg, chatId, url, force);
+  }
+  const { text, caption } = formatCollectResult(result);
+  const first = result.route === 'collection' ? [...result.added, ...result.merged].find((i) => i.coverPath) : undefined;
+  const photo = caption && first?.coverPath ? await api.getCollectionImage(first.coverPath) : null;
+  try {
+    if (photo) await tg.sendPhoto(chatId, new InputFile(photo, 'item.jpg'), { caption: text });
+    else await tg.sendMessage(chatId, text, { link_preview_options: { is_disabled: true } });
+  } finally {
+    await done();
+  }
+}
+
+// A shared Instagram/Facebook reel link goes to Claude's collection analysis (or straight to
+// the recipe importer when the note says "מתכון"), not to the general agent. Must be
+// registered before chatFeature.
 recipeFeature.on(['message:text', 'message:caption'], async (ctx, next) => {
-  const reel = extractReelUrl(ctx.message.text ?? ctx.message.caption ?? '');
+  const text = ctx.message.text ?? ctx.message.caption ?? '';
+  const reel = extractReelUrl(text);
   if (!reel) return next();
-  await saveReel(ctx.api, ctx.chat.id, reel.url, reel.force);
+  const hint = reelHint(text, reel.url);
+  if (wantsRecipe(hint)) return saveReel(ctx.api, ctx.chat.id, reel.url, reel.force);
+  await collectReel(ctx.api, ctx.chat.id, reel.url, hint, reel.force);
 });
