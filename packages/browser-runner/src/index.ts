@@ -7,6 +7,7 @@ import { Store } from './store.ts';
 import { Scheduler } from './scheduler.ts';
 import { processSpawner, runClaude } from './claude.ts';
 import { Analyzer } from './analyze.ts';
+import { DevSessions, lineSpawner } from './dev.ts';
 import { ChromeKeeper } from './chrome.ts';
 import { LiveBrowser } from './live.ts';
 import { createServer } from './server.ts';
@@ -40,9 +41,12 @@ scheduler = new Scheduler(store, async (task, input) => {
 });
 
 const analyzer = new Analyzer(processSpawner(), cfg.oauthToken);
+const dev = new DevSessions(join(cfg.stateHome, 'dev.db'), { repo: cfg.devRepo, dataDir: cfg.devDataDir, oauthToken: cfg.oauthToken }, lineSpawner);
+dev.kick(); // sessions queued before a restart
 
 const server = createServer({
-  store, scheduler, token: cfg.token, viewerBase: cfg.viewerBase, analyzer,
+  store, scheduler, token: cfg.token, viewerBase: cfg.viewerBase, analyzer, dev,
+  claudeProjectsDir: join(homedir(), '.claude', 'projects'),
   ownerProfilePath: join(cfg.agentHome, 'OWNER.md'),
   extra: viewerHttp(fileURLToPath(new URL('../public/', import.meta.url))),
 });

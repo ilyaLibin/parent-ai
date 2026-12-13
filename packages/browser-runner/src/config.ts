@@ -20,6 +20,9 @@ export interface Config {
   viewerBase: string;
   agentHome: string;
   stateHome: string;
+  /** Dev sessions (MCP): the repo they branch from, and the live data folder they may use. */
+  devRepo: string;
+  devDataDir: string | null;
 }
 
 /** KEY=value lines; # comments; optional quotes. */
@@ -51,5 +54,7 @@ export function loadConfig(): Config {
     viewerBase: env.BROWSER_VIEWER_BASE ?? 'https://brain.chia.so/browser/',
     agentHome,
     stateHome,
+    devRepo: env.DEV_REPO ?? join(homedir(), 'Dev', 'parent-ai'),
+    devDataDir: env.DEV_DATA_DIR === 'off' ? null : (env.DEV_DATA_DIR ?? join(homedir(), 'parent-ai', 'data')),
   };
 }

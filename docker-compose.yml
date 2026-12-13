@@ -64,6 +64,9 @@ services:
     environment:
       - API_URL=http://api:3033
       - MCP_SECRET=${MCP_SECRET}
+      # Claude Code sessions (start/follow/answer) go through the host browser runner.
+      - BROWSER_RUNNER_URL=http://host.docker.internal:3060
+      - BROWSER_RUNNER_TOKEN=${BROWSER_RUNNER_TOKEN}
     depends_on:
       - api
     restart: unless-stopped

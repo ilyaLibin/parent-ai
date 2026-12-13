@@ -35,6 +35,7 @@ export function analyzeArgs(prompt: string): string[] {
     '--max-turns', String(ANALYZE_MAX_TURNS),
     '--strict-mcp-config',
     '--setting-sources', 'project',
+    '--no-session-persistence', // one-shot: keep these out of ~/.claude/projects and session lists
     '--tools', 'Read,WebSearch,WebFetch',
     '--allowedTools', 'WebSearch', 'WebFetch',
     // Read works in the job folder (the working directory) without a rule; everything the

@@ -4,6 +4,8 @@ import { writeFileSync, chmodSync, existsSync, readFileSync } from 'node:fs';
 import type { Store } from './store.ts';
 import { HttpError, type Scheduler } from './scheduler.ts';
 import { FILE_RE, type Analyzer } from './analyze.ts';
+import { isStuck, type DevSessions, type DevSession } from './dev.ts';
+import { scanSessions, sessionMessages } from './sessions-scan.ts';
 
 const PROFILE_HEADER = '# Owner details (for forms and orders)\n\n';
 
@@ -22,6 +24,21 @@ export interface ServerDeps {
   ownerProfilePath?: string;
   /** Reel analysis for collections (no browser). */
   analyzer?: Analyzer;
+  /** Claude Code sessions on the repo, started from the MCP server. */
+  dev?: DevSessions;
+  /** ~/.claude/projects — transcripts of every Claude Code session on this Mac. */
+  claudeProjectsDir?: string;
+}
+
+function devView(s: DevSession, full = false) {
+  const { activity, prompt, lastText, ...rest } = s;
+  return {
+    ...rest,
+    stuck: isStuck(s),
+    prompt: full ? prompt : prompt.slice(0, 300),
+    lastText: full ? lastText : lastText && lastText.slice(0, 600),
+    ...(full ? { activity } : { lastActivity: activity.at(-1) ?? null }),
+  };
 }
 
 const ANALYZE_MAX_BYTES = 40 * 1024 * 1024;
@@ -169,6 +186,49 @@ export function createServer(deps: ServerDeps): http.Server {
       const job = deps.analyzer?.get(am[1]);
       if (!job) throw new HttpError(404, 'no such job');
       return send(res, 200, job);
+    }
+    if (path === '/dev-sessions' && method === 'GET') {
+      const hours = Math.min(24 * 14, Math.max(1, Number(url.searchParams.get('hours')) || 24));
+      const since = Date.now() - hours * 3600_000;
+      const mine = deps.dev?.list(since) ?? [];
+      const ids = new Set(mine.map((s) => s.sessionId));
+      const others = deps.claudeProjectsDir
+        ? scanSessions(deps.claudeProjectsDir, hours * 3600_000).filter((s) => !ids.has(s.sessionId))
+        : [];
+      return send(res, 200, { sessions: mine.map((s) => devView(s)), otherSessions: others });
+    }
+    if (path === '/dev-sessions' && method === 'POST') {
+      if (!deps.dev) throw new HttpError(404, 'not configured');
+      const body = await readJson(req);
+      try {
+        return send(res, 201, devView(deps.dev.start(str(body.prompt, 'prompt'), typeof body.title === 'string' ? body.title : undefined), true));
+      } catch (err) {
+        if (err instanceof HttpError) throw err;
+        throw new HttpError(409, (err as Error).message);
+      }
+    }
+    const dm = path.match(/^\/dev-sessions\/([0-9a-f-]{36}|\d+)(?:\/(messages|stop))?$/);
+    if (dm) {
+      const key = dm[1];
+      const s = /^\d+$/.test(key) ? deps.dev?.get(Number(key)) : deps.dev?.bySessionId(key);
+      if (!dm[2] && method === 'GET') {
+        if (s) return send(res, 200, devView(s, true));
+        const messages = deps.claudeProjectsDir ? sessionMessages(deps.claudeProjectsDir, key) : null;
+        if (!messages) throw new HttpError(404, 'no such session');
+        return send(res, 200, { sessionId: key, external: true, messages });
+      }
+      if (!s || !deps.dev) throw new HttpError(404, 'no such session (only sessions started here can be continued)');
+      try {
+        if (dm[2] === 'messages' && method === 'POST') {
+          const body = await readJson(req);
+          return send(res, 200, devView(deps.dev.message(s.id, str(body.text, 'text')), true));
+        }
+        if (dm[2] === 'stop' && method === 'POST') return send(res, 200, devView(deps.dev.stop(s.id), true));
+      } catch (err) {
+        const status = (err as { status?: number }).status;
+        if (status) throw new HttpError(status, (err as Error).message);
+        throw err;
+      }
     }
     if (path === '/viewer-links' && method === 'POST') {
       const token = store.issueViewerToken(VIEWER_TTL_MS);
