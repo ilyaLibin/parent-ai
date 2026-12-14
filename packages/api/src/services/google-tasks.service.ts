@@ -107,3 +107,13 @@ export async function listTasks(params: { showCompleted?: boolean; taskListId?: 
     status: t.status,
   }));
 }
+
+/** Id of the task list with this exact title (trimmed, case-insensitive); created if missing. */
+export async function ensureTaskList(title: string): Promise<string> {
+  const want = title.trim().toLowerCase();
+  const existing = (await listTaskLists()).find((l) => (l.title || '').trim().toLowerCase() === want);
+  if (existing?.id) return existing.id;
+  const res = await getTasksClient().tasklists.insert({ requestBody: { title: title.trim() } });
+  if (!res.data.id) throw new Error(`Could not create task list "${title}"`);
+  return res.data.id;
+}
