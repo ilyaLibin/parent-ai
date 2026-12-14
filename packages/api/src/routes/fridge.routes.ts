@@ -1,8 +1,11 @@
 import { Hono } from 'hono';
+import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { runFridgeTurn } from '../services/fridge.service.js';
 import { synthesizeSpeech } from '../services/tts.gemini.js';
 import { isWav, wavDurationMs } from '../services/wav.js';
+import { parseRange } from '../services/recipe.feed.js';
+import { describeAudio, fridgeAudioPath, saveFridgeAudio } from '../services/fridge.audio.js';
 
 /*
  * POST /fridge/talk — the fridge speaker (fridge-ai firmware, ESP32-S3).
@@ -10,6 +13,8 @@ import { isWav, wavDurationMs } from '../services/wav.js';
  *      X-Session-Id (same for follow-up rounds), X-Device-Id, optional Bearer FRIDGE_TOKEN.
  * Out: audio/wav to play, X-Fridge-Followup: 1 when the device should listen again.
  *      Accept: application/json (or ?format=json) returns the turn as JSON, no TTS.
+ * Each turn keeps data/fridge/<runId>-in.wav (body as received) and <runId>-out.wav (the reply),
+ * served by GET /fridge/turns/:runId/in.wav|out.wav for the run view in the dashboard.
  */
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // 15 s at 16 kHz ≈ 480 KB
@@ -61,21 +66,31 @@ fridge.post('/fridge/talk', async (c) => {
   const deviceId = c.req.header('X-Device-Id') || undefined;
   const json = wantsJson(c.req.header('Accept'), c.req.query('format'));
 
+  let audioInfo: string | undefined;
+  if (audio) {
+    try { audioInfo = `${describeAudio(body, contentType)}; device ${deviceId ?? '-'}, session ${sessionId}`; } catch (e) { console.error('[fridge] audio stats failed:', e); }
+  }
+
   let turn;
   try {
-    turn = await runFridgeTurn({ sessionId, deviceId, audio, text });
+    turn = await runFridgeTurn({ sessionId, deviceId, audio, text, audioInfo });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    const runId = (err as { runId?: number }).runId;
+    if (audio && runId) saveFridgeAudio(runId, 'in', body);
     console.error(`[fridge] turn failed (${deviceId ?? 'unknown'}):`, msg);
     if (json) return c.json({ error: msg, sessionId }, 502);
     // Speak the failure: the device only plays a 2xx reply, otherwise it just beeps.
     try {
-      return audioResponse(await synthesizeSpeech(SORRY), { 'X-Fridge-Followup': '0', 'X-Fridge-Error': '1', 'X-Session-Id': sessionId });
+      const wav = await synthesizeSpeech(SORRY);
+      if (runId) saveFridgeAudio(runId, 'out', wav);
+      return audioResponse(wav, { 'X-Fridge-Followup': '0', 'X-Fridge-Error': '1', 'X-Session-Id': sessionId });
     } catch {
       return c.json({ error: msg }, 502);
     }
   }
 
+  if (audio) saveFridgeAudio(turn.runId, 'in', body);
   console.log(`[fridge] ${deviceId ?? '-'} heard="${turn.heard}" said="${turn.speech}" added=${turn.added.length} followup=${turn.followup}`);
   if (json) return c.json({ sessionId, ...turn });
 
@@ -85,12 +100,37 @@ fridge.post('/fridge/talk', async (c) => {
     'X-Session-Id': sessionId,
   };
   try {
-    return audioResponse(await synthesizeSpeech(turn.speech), headers);
+    const wav = await synthesizeSpeech(turn.speech);
+    saveFridgeAudio(turn.runId, 'out', wav);
+    return audioResponse(wav, headers);
   } catch (err) {
     // The list is already updated — a 2xx with no audio makes the device play its "OK" beep.
     console.error('[fridge] TTS failed:', err instanceof Error ? err.message : err);
     return c.json({ sessionId, ...turn, followup: false, tts: 'failed' }, 200, { ...headers, 'X-Fridge-Followup': '0' });
   }
+});
+
+// What the speaker sent / was answered in one turn (run id of the fridge-talk task run).
+fridge.get('/fridge/turns/:runId/:file', async (c) => {
+  const runId = c.req.param('runId');
+  const m = c.req.param('file').match(/^(in|out)\.wav$/);
+  if (!/^\d{1,12}$/.test(runId) || !m) return c.json({ error: 'Not found' }, 404);
+  let data: Buffer;
+  try {
+    data = await readFile(fridgeAudioPath(Number(runId), m[1] as 'in' | 'out'));
+  } catch {
+    return c.json({ error: 'Not found' }, 404);
+  }
+  // Safari/iOS only plays <audio> from servers that answer Range requests.
+  const size = data.length;
+  const common = { 'Content-Type': 'audio/wav', 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=86400' };
+  const range = parseRange(c.req.header('range'), size);
+  if (range === 'invalid') return c.body(null, 416, { ...common, 'Content-Range': `bytes */${size}` });
+  if (range === 'none') return new Response(new Uint8Array(data), { status: 200, headers: { ...common, 'Content-Length': String(size) } });
+  return new Response(new Uint8Array(data.subarray(range.start, range.end + 1)), {
+    status: 206,
+    headers: { ...common, 'Content-Range': `bytes ${range.start}-${range.end}/${size}`, 'Content-Length': String(range.end - range.start + 1) },
+  });
 });
 
 export { fridge };

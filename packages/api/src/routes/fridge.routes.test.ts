@@ -23,3 +23,19 @@ test('rejects a WAV shorter than 250 ms', async () => {
   const res = await fridge.request('/fridge/talk', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: new Uint8Array(wav) });
   assert.equal(res.status, 400);
 });
+
+test('serves stored turn audio with Range support, 404 otherwise', async () => {
+  const { saveFridgeAudio } = await import('../services/fridge.audio.js');
+  const wav = pcm16ToWav(Buffer.alloc(3200), 16000);
+  saveFridgeAudio(987654, 'in', wav);
+  const full = await fridge.request('/fridge/turns/987654/in.wav');
+  assert.equal(full.status, 200);
+  assert.equal(full.headers.get('content-type'), 'audio/wav');
+  assert.equal((await full.arrayBuffer()).byteLength, wav.length);
+  const part = await fridge.request('/fridge/turns/987654/in.wav', { headers: { Range: 'bytes=0-1' } });
+  assert.equal(part.status, 206);
+  assert.equal(Buffer.from(await part.arrayBuffer()).toString('ascii'), 'RI');
+  assert.equal((await fridge.request('/fridge/turns/987654/out.wav')).status, 404);
+  assert.equal((await fridge.request('/fridge/turns/..%2F..%2Fmessages/in.wav')).status, 404);
+  assert.equal((await fridge.request('/fridge/turns/987654/x.wav')).status, 404);
+});

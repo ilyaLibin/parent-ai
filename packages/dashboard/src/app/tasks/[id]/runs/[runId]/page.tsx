@@ -1,5 +1,6 @@
 import { RunDetail } from './run-detail';
 import { PageHeader } from '../../../../components/page-header';
+import { FridgeAudio, FRIDGE_TASK } from '../../../../components/fridge-audio';
 
 const API_URL = process.env.API_URL || 'http://localhost:3033';
 
@@ -120,6 +121,8 @@ export default async function RunDetailPage({ params }: { params: Promise<{ id: 
           {run.error}
         </div>
       )}
+
+      {task.name === FRIDGE_TASK && <FridgeAudio runId={run.id} />}
 
       {run.prompt && (
         <div className="card-raised rounded-lg p-4 mb-6">

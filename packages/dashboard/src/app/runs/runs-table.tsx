@@ -1,6 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { FridgeAudio, FRIDGE_TASK } from '../components/fridge-audio';
 
 const PRICE_PER_M: Record<string, { input: number; output: number }> = {
   haiku: { input: 0.80, output: 4.00 },
@@ -49,7 +50,7 @@ function formatDuration(start: number, end: number | null): string {
   return `${Math.floor(s / 60)}m ${s % 60}s`;
 }
 
-export function RunsTable({ runs, taskMap, showTask = true }: { runs: TaskRun[]; taskMap?: Map<number, Task>; showTask?: boolean }) {
+export function RunsTable({ runs, taskMap, showTask = true, audio = false }: { runs: TaskRun[]; taskMap?: Map<number, Task>; showTask?: boolean; audio?: boolean }) {
   const router = useRouter();
 
   return (
@@ -81,8 +82,9 @@ export function RunsTable({ runs, taskMap, showTask = true }: { runs: TaskRun[];
                     {task?.name || `#${run.task_id}`}
                   </td>
                 )}
-                <td className="py-3 px-4 text-fg-secondary max-w-xs truncate" title={run.prompt || undefined} dir="auto">
-                  {run.prompt ? run.prompt.split('\n')[0].slice(0, 80) : '-'}
+                <td className="py-3 px-4 text-fg-secondary max-w-xs" title={run.prompt || undefined} dir="auto">
+                  <div className="truncate">{run.prompt ? run.prompt.split('\n')[0].slice(0, 80) : '-'}</div>
+                  {(audio || task?.name === FRIDGE_TASK) && <FridgeAudio runId={run.id} compact />}
                 </td>
                 <td className="py-3 px-4 text-fg-secondary">{formatTime(run.started_at)}</td>
                 <td className="py-3 px-4 text-fg-muted">{formatDuration(run.started_at, run.completed_at)}</td>

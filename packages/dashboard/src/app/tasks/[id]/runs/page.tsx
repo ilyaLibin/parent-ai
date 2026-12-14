@@ -47,7 +47,7 @@ export default async function TaskRunsPage({ params }: { params: Promise<{ id: s
       {runs.length === 0 ? (
         <p className="text-fg-muted">No runs yet.</p>
       ) : (
-        <RunsTable runs={runs} showTask={false} />
+        <RunsTable runs={runs} showTask={false} audio={task.name === 'fridge-talk'} />
       )}
     </div>
   );

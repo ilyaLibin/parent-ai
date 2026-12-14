@@ -23,6 +23,8 @@ export interface FridgeTurnInput {
   deviceId?: string;
   audio?: { data: Buffer; mimeType: string };
   text?: string;
+  /** Header + level stats of the incoming audio, shown in the run (prompt + first step). */
+  audioInfo?: string;
 }
 
 export interface FridgeTurnResult {
@@ -158,8 +160,9 @@ export async function runFridgeTurn(input: FridgeTurnInput): Promise<FridgeTurnR
   session.updatedAt = Date.now();
   const lastTurn = session.turns >= MAX_TURNS;
 
-  const runId = createTaskRun({ task_id: fridgeTaskId(), started_at: Date.now(), model: GEMINI_MODEL, prompt: input.text ?? '[voice]' });
+  const runId = createTaskRun({ task_id: fridgeTaskId(), started_at: Date.now(), model: GEMINI_MODEL, prompt: input.text ?? `[voice] ${input.audioInfo ?? ''}`.trim() });
   const steps: Step[] = [];
+  if (input.audioInfo) steps.push({ type: 'text', content: input.audioInfo });
   const tokenUsage = { input_tokens: 0, output_tokens: 0 };
   const added: string[] = [];
   const completed: string[] = [];
