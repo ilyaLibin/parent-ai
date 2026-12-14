@@ -1,5 +1,6 @@
 import type { Hunt } from '@parent-ai/shared';
 import type { HuntListingReport, HuntReport, SiteStatus } from './hunt.prompt.js';
+import type { Comparison, PriceOfferReport, PriceSummary, Trend } from './hunt.price.js';
 
 // Pure: the Telegram texts of a hunt (plain text — they carry web content, so no parse_mode).
 
@@ -8,10 +9,10 @@ export const REPLY_HINT = '↩️ השב להודעה הזו כדי להוסיף
 
 export type Keyboard = { text: string; callback_data: string }[][];
 
-export function huntKeyboard(huntId: number, opts: { retry?: boolean } = {}): Keyboard {
+export function huntKeyboard(huntId: number, opts: { retry?: boolean; stopLabel?: string } = {}): Keyboard {
   return [[
     { text: opts.retry ? '🔁 נסה שוב עכשיו' : '▶️ חפש שוב עכשיו', callback_data: `hunt:run:${huntId}` },
-    { text: '✅ נמצא — עצור', callback_data: `hunt:found:${huntId}` },
+    { text: opts.stopLabel ?? '✅ נמצא — עצור', callback_data: `hunt:found:${huntId}` },
   ]];
 }
 
@@ -99,4 +100,97 @@ const FOUND_RE = /^\s*(נמצא|מצאתי|מצאנו|קניתי|קנינו|foun
 /** A reply that means "we're done, stop searching". */
 export function isFoundReply(text: string): boolean {
   return FOUND_RE.test(text.trim());
+}
+
+// --- price hunts ---
+
+export function ils(n: number): string {
+  return `${Math.round(n).toLocaleString('en-US')} ₪`;
+}
+
+function shortDate(iso: string | null): string {
+  if (!iso) return '?';
+  const [, m, d] = iso.split('-');
+  return `${Number(d)}.${Number(m)}`;
+}
+
+function offerLine(o: PriceOfferReport): string {
+  const name = o.label ?? `${o.airline ?? '?'} ${o.route ?? ''}`.trim();
+  const stops = o.stops === 0 ? 'ישיר' : o.stops === 1 ? 'עצירה אחת' : o.stops ? `${o.stops} עצירות` : '';
+  const route = o.route && !name.includes(o.route) ? o.route : '';
+  return `${name}${route ? ` (${route})` : ''}${stops && !name.includes(stops) ? ` · ${stops}` : ''} · ${shortDate(o.departDate)}–${shortDate(o.returnDate)}${o.source ? ` · ${o.source}` : ''}`;
+}
+
+const TREND_ICON: Record<Trend, string> = { first: '🆕', down: '↘️', up: '↗️', same: '➡️' };
+
+export function trendText(c: Comparison, what: string): string {
+  if (c.trend === 'first' || c.previous === null) return `${TREND_ICON.first} אין עדיין ${what} להשוואה`;
+  const pct = Math.abs(Math.round(c.pct ?? 0));
+  if (c.trend === 'same') return `${TREND_ICON.same} כמעט ללא שינוי לעומת ${what} (${ils(c.previous)})`;
+  const dir = c.trend === 'down' ? 'ירד' : 'עלה';
+  return `${TREND_ICON[c.trend]} ${dir} ${ils(Math.abs(c.delta ?? 0))} (${pct}%) לעומת ${what} (${ils(c.previous)})`;
+}
+
+export function formatPriceDigest(p: {
+  hunt: Hunt; runId: number; report: HuntReport; prices: PriceSummary; skillIn: number | null; skillOut: number | null;
+  appliedFeedback: string[]; date: string;
+}): string {
+  const { report, prices } = p;
+  const out: string[] = [`✈️ ${p.hunt.name} — מעקב מחירים שבועי (${p.date}, ריצה ${p.runId})`];
+  if (report.summary) out.push(report.summary);
+
+  out.push('');
+  if (prices.best) {
+    out.push(`💰 המחיר הכי טוב השבוע (משפחה, כולל מזוודות): ${ils(prices.best.total)}`);
+    out.push(`   ${offerLine(prices.best)}`);
+    if (prices.best.url) out.push(`   ${prices.best.url}`);
+    if (prices.vsLastWeek) out.push(trendText(prices.vsLastWeek, 'השבוע שעבר'));
+    if (prices.vsLow && prices.previousLow !== null) {
+      out.push(prices.best.total < prices.previousLow ? `📉 שיא נמוך חדש! (הנמוך הקודם: ${ils(prices.previousLow)})` : `הנמוך שנראה עד היום: ${ils(prices.previousLow)}`);
+    }
+    if (prices.deal) out.push(`🔥 מציאה: ${prices.deal.reason} — נשלחה גם בהודעה נפרדת.`);
+    else if (prices.previousLow !== null) out.push('אין מציאה השבוע.');
+  } else {
+    out.push('💰 לא נמצא השבוע מחיר שאפשר להשוות (משפחה מלאה כולל מזוודות).');
+  }
+  if (report.availability) out.push('', `📅 זמינות: ${report.availability}`);
+
+  if (prices.options.length) {
+    out.push('', '📋 לפי אפשרות (הזול ביותר לכל חברה/מסלול):');
+    for (const o of prices.options.slice(0, 10)) {
+      const t = o.vsLastWeek.trend === 'first' ? 'חדש' : o.vsLastWeek.trend === 'same' ? 'ללא שינוי'
+        : `${o.vsLastWeek.trend === 'down' ? '↘️' : '↗️'} ${Math.abs(Math.round(o.vsLastWeek.pct ?? 0))}%`;
+      out.push(`• ${ils(o.offer.total)} — ${offerLine(o.offer)} (${t}${o.low !== null ? `, שפל ${ils(o.low)}` : ''})`);
+      if (o.offer.url && o.offer !== prices.best) out.push(`   ${o.offer.url}`);
+    }
+  }
+  if (prices.incomplete.length) {
+    out.push('', `⚠️ ${prices.incomplete.length} מחירים בלי אישור שהמזוודות כלולות לכל הנוסעים — לא נכנסו להשוואה:`);
+    for (const o of prices.incomplete.slice(0, 4)) out.push(`• ${o.priceText ?? ils(o.total)} — ${offerLine(o)}${o.note ? ` — ${o.note}` : ''}`);
+  }
+
+  out.push('', '🌐 איפה חיפשתי:');
+  if (!report.sites.length) out.push('• (הסוכן לא דיווח על אתרים)');
+  for (const s of report.sites) {
+    const status = SITE_STATUS[s.status];
+    out.push(`• ${s.name}${[status, s.note].filter(Boolean).length ? ` — ${[status, s.note].filter(Boolean).join(' · ')}` : ''}`);
+  }
+  out.push('', '🧠 מה למדתי השבוע:');
+  if (report.learned.length) for (const x of report.learned) out.push(`• ${x}`);
+  else out.push('• בלי שינויים במיומנות.');
+  if (p.appliedFeedback.length) {
+    out.push('', '📝 ההנחיות שלך שיושמו:');
+    for (const f of p.appliedFeedback) out.push(`• ${f}`);
+  }
+  out.push(p.skillOut && p.skillIn && p.skillOut !== p.skillIn ? `(מיומנות: גרסה ${p.skillIn} ← ${p.skillOut})` : `(מיומנות: גרסה ${p.skillOut ?? p.skillIn ?? '?'})`);
+  out.push('', REPLY_HINT_PRICE);
+  return out.join('\n');
+}
+
+export const REPLY_HINT_PRICE = '↩️ השב להודעה הזו כדי לשנות את החיפוש (למשל "תבדוק גם את Etihad", "רק טיסות ישירות"). "עצור" מפסיק את המעקב.';
+
+export function formatDealAlert(hunt: Hunt, deal: { offer: PriceOfferReport; reason: string }): string {
+  const o = deal.offer;
+  return [`🔥 ${hunt.name}: מחיר טוב!`, `${ils(o.total)} למשפחה, כולל מזוודות`, offerLine(o), deal.reason, o.note ?? '', o.url ?? '']
+    .filter(Boolean).join('\n');
 }

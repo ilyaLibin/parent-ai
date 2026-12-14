@@ -60,13 +60,70 @@ often vague ("עסק רווחי בתחום הבנייה") — open the vague one
 ## Run log (keep the last ~8 lines)
 `;
 
+export const FLIGHTS_SLUG = 'flights-thailand-winter-2027';
+export const FLIGHTS_NAME = 'טיסות לתאילנד — חורף 2027–28';
+export const FLIGHTS_SCHEDULE = '0 6 * * 3'; // Wednesdays 06:00 — away from the lumber hunt (Sunday 06:00)
+/** The travel season is over by then; the tracker expires (cron row disabled). */
+export const FLIGHTS_ENDS_AT = Date.UTC(2028, 1, 15);
+
+export const FLIGHTS_BRIEF = `מעקב מחירים של טיסות הלוך-חזור מישראל (TLV) לתאילנד — בנגקוק (BKK), או פוקט (HKT) / שדה תאילנדי אחר אם זה זול או פשוט יותר.
+- מתי: חורף 2027–2028 — יציאה בערך בין 1.12.2027 ל-10.2.2028, חזרה עד סוף פברואר 2028, משך 14–21 יום. התאריכים גמישים: חפש את חלונות התאריכים הזולים.
+- נוסעים: 2 מבוגרים + 2 ילדים (בני 5 ו-9 היום, כלומר בערך 6 ו-10 בזמן הטיסה — מחיר ילד, לא תינוק).
+- טיסה ישירה עדיפה. לכל היותר עצירה אחת פשוטה: כרטיס אחד, בלי החלפת שדה, בלי לינה בדרך. לא מסלולים מסובכים ולא כרטיסים נפרדים.
+- המחיר להשוואה: סה"כ לכל המשפחה (4 נוסעים), הלוך-חזור, כולל מזוודה לבטן + טרולי לתא לכל נוסע. אם הכבודה לא כלולה בתעריף — הוסף את המחיר שלה לפי החברה וציין זאת. אם אי אפשר לאשר שהכול כלול — baggageIncluded=false.
+- רק חיפוש: לעולם לא להזמין, לא להזין שמות נוסעים, פרטים או תשלום, לא להתחבר. אתר שמראה מחיר רק אחרי שמות — לדלג ולציין.
+- טיסות כשנה קדימה עוד לא תמיד פתוחות להזמנה (חברות פותחות בדרך כלל כ-11 חודשים מראש). אם התאריכים עוד לא פתוחים זו לא תקלה: דווח ב-availability מה כבר פתוח ומתי צפוי להיפתח. ב-offers רק מחירים לתאריכי העונה הזו; מחירי ייחוס לתאריכים קרובים יותר — רק בטקסט של availability.
+- מציאה = מחיר משפחתי מלא שנמוך בבירור מהמחיר הנמוך שנראה עד עכשיו.`;
+
+export const FLIGHTS_SKILL = `# Skill: family flights TLV → Thailand, winter 2027–28 (price tracking)
+
+Goal each run: the cheapest COMPLETE family total (2 adults + 2 children, round trip, checked bag + cabin trolley
+per passenger) per airline/route, across several date windows of the season, plus what is bookable yet.
+
+## Route facts (ALL UNVERIFIED — confirm and correct)
+- Direct TLV–BKK: El Al (LY) has flown it; Israir and Arkia have run seasonal direct flights to BKK / HKT at times.
+- One simple stop (single ticket): Gulf carriers via their hub (e.g. Etihad via AUH, flydubai/Emirates via DXB),
+  Air India via DEL, others — check which actually sell TLV–Thailand on one ticket this season.
+- Booking horizon: airlines typically open ~330–360 days ahead, so Dec 2027 dates may open around Dec 2026–Jan 2027.
+  Record per airline when its schedule for the season opened.
+
+## Sources (ALL UNVERIFIED seed list — rank them after the first run; save exact working URLs)
+1. Google Flights — set 2 adults + 2 children, round trip, bags (1 checked + 1 carry-on) so prices include them;
+   the date grid / price graph shows the cheapest windows.
+2. Skyscanner, Kayak (has a bag-fee option), Kiwi.com (bags per passenger) — for cross-checking and one-stop options.
+3. Airline sites: El Al (elal.com), Israir, Arkia — direct fares; check which fare brand includes a checked bag.
+4. Israeli agencies: Gulliver, Issta, Daka90, Lastminute — flights-only searches if they show family totals.
+Skip any site that needs passenger names or a login to show a price (note it).
+
+## Method
+- Sample date windows across the season, e.g. depart ~10.12, ~20.12, ~1.1, ~15.1, ~1.2 with 14 / 18 / 21 nights;
+  keep the cheapest per airline/route and the cheapest windows overall.
+- Baggage: confirm the fare includes 23 kg checked + cabin trolley for each passenger; otherwise add the airline's
+  bag fees (say so in "note") or mark baggageIncluded=false.
+- Prices in other currencies: convert to ILS and state the rate.
+
+## Run log (keep the last ~8 lines)
+`;
+
+interface Seed {
+  slug: string; name: string; brief: string; skill: string; kind: 'listings' | 'price'; schedule: string;
+  endsAt: (now: number) => number;
+}
+
+const SEEDS: Seed[] = [
+  { slug: LUMBER_SLUG, name: LUMBER_NAME, brief: LUMBER_BRIEF, skill: LUMBER_SKILL, kind: 'listings', schedule: WEEKLY_SCHEDULE, endsAt: (now) => now + SIX_MONTHS_MS },
+  { slug: FLIGHTS_SLUG, name: FLIGHTS_NAME, brief: FLIGHTS_BRIEF, skill: FLIGHTS_SKILL, kind: 'price', schedule: FLIGHTS_SCHEDULE, endsAt: () => FLIGHTS_ENDS_AT },
+];
+
 export function seedHunts(): void {
-  const flag = `hunt_seed:${LUMBER_SLUG}`;
-  if (getMetaFlag(flag) || getHuntBySlug(LUMBER_SLUG)) return;
-  const now = Date.now();
-  const hunt = createHunt({ slug: LUMBER_SLUG, name: LUMBER_NAME, brief: LUMBER_BRIEF, skill: LUMBER_SKILL, intervalDays: 7, endsAt: now + SIX_MONTHS_MS, now });
-  const job = createCronJob({ name: `hunt: ${LUMBER_NAME}`, schedule: WEEKLY_SCHEDULE, endpoint: `/hunts/${hunt.id}/run`, method: 'POST', body: '{"trigger":"cron"}', enabled: true, prompt: null });
-  updateHunt(hunt.id, { cronJobId: job.id });
-  setMetaFlag(flag, String(now));
-  console.log(`[hunt] seeded "${hunt.name}" (hunt ${hunt.id}, cron job ${job.id})`);
+  for (const seed of SEEDS) {
+    const flag = `hunt_seed:${seed.slug}`;
+    if (getMetaFlag(flag) || getHuntBySlug(seed.slug)) continue;
+    const now = Date.now();
+    const hunt = createHunt({ slug: seed.slug, name: seed.name, brief: seed.brief, skill: seed.skill, kind: seed.kind, intervalDays: 7, endsAt: seed.endsAt(now), now });
+    const job = createCronJob({ name: `hunt: ${seed.name}`, schedule: seed.schedule, endpoint: `/hunts/${hunt.id}/run`, method: 'POST', body: '{"trigger":"cron"}', enabled: true, prompt: null });
+    updateHunt(hunt.id, { cronJobId: job.id });
+    setMetaFlag(flag, String(now));
+    console.log(`[hunt] seeded "${hunt.name}" (hunt ${hunt.id}, ${seed.kind}, cron job ${job.id})`);
+  }
 }

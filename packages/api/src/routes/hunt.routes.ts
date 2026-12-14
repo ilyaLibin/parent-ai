@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import {
   listHunts, getHunt, getHuntBySlug, createHunt, updateHunt, getHuntSkill, listHuntSkillVersions, listHuntRuns, getHuntRun,
-  listHuntListings, listHuntFeedback, pendingHuntFeedback, createCronJob, getCronJob, updateCronJobById,
+  listHuntListings, listHuntFeedback, listHuntPrices, pendingHuntFeedback, createCronJob, getCronJob, updateCronJobById,
   type ListingVerdict, type Hunt,
 } from '@parent-ai/shared';
 import { startHuntRun, setHuntStatus, applyHuntFeedback, handleHuntReply } from '../services/hunt.service.js';
@@ -40,7 +40,8 @@ hunts.post('/hunts', async (c) => {
   }
   if (getHuntBySlug(slug)) return c.json({ error: 'slug exists' }, 409);
   const months = typeof b.months === 'number' && b.months > 0 ? b.months : 6;
-  const hunt = createHunt({ slug, name: b.name, brief: b.brief, skill: b.skill, endsAt: Date.now() + months * 30.4 * 24 * 3600_000 });
+  const kind = b.kind === 'price' ? 'price' : 'listings';
+  const hunt = createHunt({ slug, name: b.name, brief: b.brief, skill: b.skill, kind, endsAt: Date.now() + months * 30.4 * 24 * 3600_000 });
   if (typeof b.schedule === 'string' && b.schedule.trim()) {
     const job = createCronJob({ name: `hunt: ${hunt.name}`, schedule: b.schedule.trim(), endpoint: `/hunts/${hunt.id}/run`, method: 'POST', body: '{"trigger":"cron"}', enabled: true, prompt: null });
     updateHunt(hunt.id, { cronJobId: job.id });
@@ -121,6 +122,14 @@ hunts.get('/hunts/:id/listings', (c) => {
   const v = c.req.query('verdict');
   const verdict = v === 'match' || v === 'maybe' || v === 'rejected' ? (v as ListingVerdict) : undefined;
   return c.json(listHuntListings(h.id, { verdict, limit: Math.min(500, Number(c.req.query('limit')) || 200) }));
+});
+
+/** Price hunts: the price history (?runId= for one run, newest first otherwise). */
+hunts.get('/hunts/:id/prices', (c) => {
+  const h = huntParam(c.req.param('id'));
+  if (!h) return c.json({ error: 'not found' }, 404);
+  const runId = Number(c.req.query('runId')) || undefined;
+  return c.json(listHuntPrices(h.id, { runId, limit: Math.min(5000, Number(c.req.query('limit')) || 500) }));
 });
 
 /** An instruction for the next run (same as replying to a hunt message in Telegram). */

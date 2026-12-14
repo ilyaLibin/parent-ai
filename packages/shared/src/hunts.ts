@@ -75,6 +75,36 @@ db.exec(`
   );
 `);
 
+// Migrate: hunts.kind — 'listings' (things for sale, judged match/maybe/rejected) or 'price'
+// (a price tracker, e.g. flights: offers with a comparable total, kept as price history).
+if (!(db.pragma('table_info(hunts)') as { name: string }[]).some((c) => c.name === 'kind')) {
+  db.exec("ALTER TABLE hunts ADD COLUMN kind TEXT NOT NULL DEFAULT 'listings'");
+}
+
+// Price history of 'price' hunts: every comparable offer each run found.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS hunt_prices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hunt_id INTEGER NOT NULL,
+    run_id INTEGER NOT NULL,
+    option_key TEXT NOT NULL,
+    label TEXT,
+    airline TEXT,
+    route TEXT,
+    stops INTEGER,
+    depart_date TEXT,
+    return_date TEXT,
+    total REAL NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'ILS',
+    complete INTEGER NOT NULL DEFAULT 1,
+    url TEXT,
+    source TEXT,
+    note TEXT,
+    seen_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_hunt_prices_hunt ON hunt_prices(hunt_id, run_id);
+`);
+
 // Migrate: hunt_listings.details (facts the brief asks for: turnover, what's included, broker…)
 if (!(db.pragma('table_info(hunt_listings)') as { name: string }[]).some((c) => c.name === 'details')) {
   db.exec('ALTER TABLE hunt_listings ADD COLUMN details TEXT');
@@ -84,6 +114,7 @@ export const HUNT_STATUSES = ['active', 'found', 'stopped', 'expired'] as const;
 export type HuntStatus = (typeof HUNT_STATUSES)[number];
 export type HuntRunStatus = 'running' | 'done' | 'failed' | 'skipped';
 export type ListingVerdict = 'match' | 'maybe' | 'rejected';
+export type HuntKind = 'listings' | 'price';
 
 export interface Hunt {
   id: number;
@@ -91,6 +122,7 @@ export interface Hunt {
   name: string;
   brief: string;
   status: HuntStatus;
+  kind: HuntKind;
   cronJobId: number | null;
   intervalDays: number;
   endsAt: number | null;
@@ -147,7 +179,7 @@ export interface HuntFeedback {
 }
 
 interface HuntRow {
-  id: number; slug: string; name: string; brief: string; status: HuntStatus; cron_job_id: number | null;
+  id: number; slug: string; name: string; brief: string; status: HuntStatus; kind: string | null; cron_job_id: number | null;
   interval_days: number; ends_at: number | null; created_at: number; updated_at: number; skill_version: number | null;
 }
 
@@ -155,7 +187,7 @@ const HUNT_SELECT = `SELECT h.*, (SELECT MAX(version) FROM hunt_skill_versions v
 
 function toHunt(r: HuntRow): Hunt {
   return {
-    id: r.id, slug: r.slug, name: r.name, brief: r.brief, status: r.status, cronJobId: r.cron_job_id,
+    id: r.id, slug: r.slug, name: r.name, brief: r.brief, status: r.status, kind: r.kind === 'price' ? 'price' : 'listings', cronJobId: r.cron_job_id,
     intervalDays: r.interval_days, endsAt: r.ends_at, skillVersion: r.skill_version ?? 0,
     createdAt: r.created_at, updatedAt: r.updated_at,
   };
@@ -171,12 +203,12 @@ function parseJson<T>(raw: string | null, fallback: T): T {
 }
 
 export function createHunt(h: {
-  slug: string; name: string; brief: string; skill: string; intervalDays?: number; endsAt?: number | null; now?: number;
+  slug: string; name: string; brief: string; skill: string; kind?: HuntKind; intervalDays?: number; endsAt?: number | null; now?: number;
 }): Hunt {
   const now = h.now ?? Date.now();
   const id = db.transaction(() => {
-    const r = db.prepare(`INSERT INTO hunts (slug, name, brief, status, interval_days, ends_at, created_at, updated_at)
-      VALUES (?, ?, ?, 'active', ?, ?, ?, ?)`).run(h.slug, h.name, h.brief, h.intervalDays ?? 7, h.endsAt ?? null, now, now);
+    const r = db.prepare(`INSERT INTO hunts (slug, name, brief, status, kind, interval_days, ends_at, created_at, updated_at)
+      VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?)`).run(h.slug, h.name, h.brief, h.kind ?? 'listings', h.intervalDays ?? 7, h.endsAt ?? null, now, now);
     const huntId = Number(r.lastInsertRowid);
     db.prepare(`INSERT INTO hunt_skill_versions (hunt_id, version, content, source, created_at) VALUES (?, 1, ?, 'seed', ?)`)
       .run(huntId, h.skill, now);
@@ -381,4 +413,62 @@ export function getMetaFlag(key: string): string | undefined {
 
 export function setMetaFlag(key: string, value: string): void {
   db.prepare('INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)').run(key, value);
+}
+
+// --- price history ('price' hunts) ---
+
+export interface HuntPrice {
+  id: number;
+  runId: number;
+  optionKey: string;
+  label: string | null;
+  airline: string | null;
+  route: string | null;
+  stops: number | null;
+  departDate: string | null;
+  returnDate: string | null;
+  /** Total for the whole party, in `currency` (ILS), everything the brief requires included when `complete`. */
+  total: number;
+  currency: string;
+  /** false: the price misses something the brief requires (e.g. baggage) — kept, but not compared. */
+  complete: boolean;
+  url: string | null;
+  source: string | null;
+  note: string | null;
+  seenAt: number;
+}
+
+export type HuntPriceInput = Omit<HuntPrice, 'id' | 'runId' | 'seenAt'>;
+
+interface PriceRow {
+  id: number; run_id: number; option_key: string; label: string | null; airline: string | null; route: string | null;
+  stops: number | null; depart_date: string | null; return_date: string | null; total: number; currency: string;
+  complete: number; url: string | null; source: string | null; note: string | null; seen_at: number;
+}
+
+function toPrice(r: PriceRow): HuntPrice {
+  return {
+    id: r.id, runId: r.run_id, optionKey: r.option_key, label: r.label, airline: r.airline, route: r.route, stops: r.stops,
+    departDate: r.depart_date, returnDate: r.return_date, total: r.total, currency: r.currency, complete: !!r.complete,
+    url: r.url, source: r.source, note: r.note, seenAt: r.seen_at,
+  };
+}
+
+export function addHuntPrices(huntId: number, runId: number, offers: HuntPriceInput[], now = Date.now()): void {
+  const stmt = db.prepare(`INSERT INTO hunt_prices (hunt_id, run_id, option_key, label, airline, route, stops, depart_date, return_date,
+    total, currency, complete, url, source, note, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  db.transaction(() => {
+    for (const o of offers) {
+      stmt.run(huntId, runId, o.optionKey, o.label, o.airline, o.route, o.stops, o.departDate, o.returnDate,
+        o.total, o.currency, o.complete ? 1 : 0, o.url, o.source, o.note, now);
+    }
+  })();
+}
+
+/** Newest first; `runId` limits to one run. */
+export function listHuntPrices(huntId: number, opts: { runId?: number; limit?: number } = {}): HuntPrice[] {
+  const rows = opts.runId
+    ? db.prepare('SELECT * FROM hunt_prices WHERE hunt_id = ? AND run_id = ? ORDER BY total').all(huntId, opts.runId)
+    : db.prepare('SELECT * FROM hunt_prices WHERE hunt_id = ? ORDER BY seen_at DESC, total LIMIT ?').all(huntId, opts.limit ?? 500);
+  return (rows as PriceRow[]).map(toPrice);
 }

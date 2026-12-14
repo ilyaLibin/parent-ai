@@ -256,7 +256,7 @@ export function registerTools(server: McpServer): void {
     'list_hunts',
     {
       title: 'List hunts',
-      description: 'Weekly searches for something to buy (e.g. a lumber-yard business for sale): status, schedule, last run, skill version.',
+      description: 'Weekly searches run by Claude Code in a browser: things to buy (e.g. a lumber-yard business for sale) and price trackers (e.g. family flights to Thailand). Status, kind, schedule, last run, skill version.',
       inputSchema: {},
     },
     async () => json(await request('/hunts'))
@@ -271,12 +271,14 @@ export function registerTools(server: McpServer): void {
         hunt: z.string().describe('Hunt id or slug, e.g. "lumber-yard-business"'),
         listings: z.enum(['all', 'match', 'maybe', 'rejected']).optional().describe('Also return the listings seen'),
         skillVersion: z.number().int().positive().optional().describe('Return this skill version instead'),
+        prices: z.boolean().optional().describe('Price trackers (e.g. flights): also return the price history'),
       },
     },
-    async ({ hunt, listings, skillVersion }) => {
+    async ({ hunt, listings, skillVersion, prices }) => {
       const h = encodeURIComponent(hunt);
       const out: Record<string, unknown> = { hunt: await request(`/hunts/${h}`) };
       if (listings) out.listings = await request(`/hunts/${h}/listings${query({ verdict: listings === 'all' ? undefined : listings })}`);
+      if (prices) out.prices = await request(`/hunts/${h}/prices`);
       if (skillVersion) out.skill = await request(`/hunts/${h}/skill${query({ version: skillVersion })}`);
       return json(out);
     }

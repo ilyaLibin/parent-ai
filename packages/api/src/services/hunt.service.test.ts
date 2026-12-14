@@ -254,3 +254,36 @@ test('listing details are kept and shown for matches; the seed is a lumber-yard 
   assert.ok(LUMBER_BRIEF.includes('קורות') && LUMBER_BRIEF.includes('rejected = מחסני עץ לגינה'));
   assert.ok(LUMBER_SKILL.includes('UNVERIFIED'));
 });
+
+test('a price hunt: offers stored as history, trend vs last week, a deal alerted, history in the next prompt', async () => {
+  const f = fake();
+  const h = createHunt({ slug: 't-flights', name: 'טיסות לתאילנד', brief: 'TLV-BKK family', skill: SKILL, kind: 'price', endsAt: Date.now() + 100 * 86400_000 });
+  const priceReport = (offers: unknown[], o: Record<string, unknown> = {}) => '```json\n' + JSON.stringify({
+    summary: 'בדקתי 3 אתרים', availability: 'אל על פתחה את דצמבר 2027; אתיחאד עדיין לא',
+    sites: [{ name: 'Google Flights', status: 'ok', listingsSeen: 20 }, { name: 'Gulliver', status: 'blocked', note: 'דורש שמות נוסעים' }],
+    offers, listings: [], learned: ['Google Flights מראה מחיר משפחתי עם מזוודות'], feedbackApplied: [], skillChanged: false, ...o,
+  }) + '\n```';
+  const ly = (total: number) => ({ airline: 'LY', route: 'TLV-BKK', stops: 0, label: 'אל על ישיר', departDate: '2027-12-20', returnDate: '2028-01-06', totalIls: total, baggageIncluded: true, url: 'https://www.google.com/travel/flights/x', source: 'Google Flights' });
+
+  const r1 = await startHuntRun(h.id, 'manual');
+  assert.ok(f.submitted.at(-1)!.prompt.includes('Scheduled price check'));
+  assert.ok(f.submitted.at(-1)!.prompt.includes('this run sets the baseline'));
+  f.finish(r1.started ? r1.runnerTaskId : 0, 'done', priceReport([ly(26000), { ...ly(19000), airline: 'EY', route: 'TLV-AUH-BKK', stops: 1, label: null, baggageIncluded: false }]));
+  await pollHuntRuns();
+  const d1 = f.sent.at(-1)!.text;
+  for (const s of ['מעקב מחירים שבועי', '26,000 ₪', 'אין עדיין השבוע שעבר להשוואה', 'זמינות: אל על פתחה', 'לא נכנסו להשוואה', 'דורש שמות נוסעים', 'מה למדתי השבוע']) assert.ok(d1.includes(s), s);
+  assert.equal(f.sent.filter((m) => m.text.includes('מחיר טוב')).length, 0); // baseline: no deal
+  assert.equal(f.sent.at(-1)!.keyboard && JSON.stringify(f.sent.at(-1)!.keyboard).includes('עצור מעקב'), true);
+
+  const r2 = await startHuntRun(h.id, 'cron');
+  assert.ok(f.submitted.at(-1)!.prompt.includes('LY:TLV-BKK 26000 ILS'));
+  f.finish(r2.started ? r2.runnerTaskId : 0, 'done', priceReport([ly(23000)]));
+  await pollHuntRuns();
+  const alert = f.sent.at(-2)!.text;
+  const d2 = f.sent.at(-1)!.text;
+  assert.ok(alert.includes('מחיר טוב') && alert.includes('23,000 ₪') && alert.includes('12%'), alert);
+  assert.ok(d2.includes('↘️ ירד 3,000 ₪ (12%) לעומת השבוע שעבר') && d2.includes('שיא נמוך חדש'), d2);
+  const { listHuntPrices } = await import('@parent-ai/shared');
+  assert.equal(listHuntPrices(h.id).length, 3);
+  assert.equal((getHuntRun(r2.started ? r2.run.id : 0)!.report as { prices: { best: number } }).prices.best, 23000);
+});

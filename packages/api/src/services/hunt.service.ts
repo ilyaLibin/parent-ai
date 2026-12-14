@@ -1,13 +1,14 @@
 import {
   getHunt, updateHunt, listHunts, getHuntSkill, saveHuntSkill, createHuntRun, getHuntRun, listHuntRuns, runningHuntRuns,
   updateHuntRun, upsertHuntListing, markHuntListingAlerted, listHuntListings, addHuntFeedback, pendingHuntFeedback,
-  markHuntFeedbackApplied, listHuntFeedback, addHuntMessage, huntByMessage, getCronJob, updateCronJobById,
+  markHuntFeedbackApplied, listHuntFeedback, addHuntMessage, huntByMessage, addHuntPrices, listHuntPrices, getCronJob, updateCronJobById,
   type Hunt, type HuntRun,
 } from '@parent-ai/shared';
 import { browserRunnerConfigured, getBrowserTask, submitBrowserTask, type BrowserTaskSummary } from './browser-runner.client.js';
 import { sendTelegramTracked } from './telegram.service.js';
 import { buildHuntPrompt, parseHuntReport, withOwnerNotes, HUNT_MAX_TURNS, HUNT_TIMEOUT_MIN, type HuntReport } from './hunt.prompt.js';
-import { formatDigest, formatFailure, formatMatchAlert, huntKeyboard, isFoundReply, splitMessage, type Keyboard } from './hunt.format.js';
+import { formatDigest, formatFailure, formatMatchAlert, formatPriceDigest, formatDealAlert, huntKeyboard, isFoundReply, splitMessage, type Keyboard } from './hunt.format.js';
+import { summarizePrices } from './hunt.price.js';
 
 // Hunts (see shared hunts.ts): a weekly Claude Code browser run per hunt, started by a
 // legacy cron_jobs row (POST /hunts/:id/run — no Gemini involved). The runner task is
@@ -64,6 +65,9 @@ async function sendTracked(hunt: Hunt, runId: number | null, text: string, keybo
   return ok;
 }
 
+/** A price tracker is stopped, not "found". */
+const stopFor = (hunt: Hunt) => (hunt.kind === 'price' ? { stopLabel: '⏹ עצור מעקב' } : {});
+
 function disableCron(hunt: Hunt): void {
   if (hunt.cronJobId && getCronJob(hunt.cronJobId)) updateCronJobById(hunt.cronJobId, { enabled: false });
 }
@@ -106,7 +110,7 @@ export async function startHuntRun(huntId: number, trigger: string): Promise<Sta
   const run = createHuntRun({ huntId, trigger, status: 'running', skillVersionIn: skill?.version ?? null, feedbackIds: feedback.map((f) => f.id), now });
   const fail = async (reason: string): Promise<StartResult> => {
     updateHuntRun(run.id, { status: 'failed', error: reason, finishedAt: deps.now() });
-    await sendTracked(hunt, run.id, formatFailure(hunt, run.id, reason, 'failed'), huntKeyboard(hunt.id, { retry: true }));
+    await sendTracked(hunt, run.id, formatFailure(hunt, run.id, reason, 'failed'), huntKeyboard(hunt.id, { retry: true, ...stopFor(hunt) }));
     return { started: false, run: getHuntRun(run.id), reason };
   };
   if (!deps.runnerConfigured()) return fail('סוכן הדפדפן לא מוגדר (BROWSER_RUNNER_URL / BROWSER_RUNNER_TOKEN).');
@@ -118,6 +122,7 @@ export async function startHuntRun(huntId: number, trigger: string): Promise<Sta
     skill: { version: skill?.version ?? 0, content: skill?.content ?? '' },
     feedback,
     known: listHuntListings(huntId, { limit: KNOWN_LISTINGS_IN_PROMPT }),
+    ...(hunt.kind === 'price' ? { priceHistory: listHuntPrices(huntId, { limit: 1000 }) } : {}),
     now,
   });
   try {
@@ -146,7 +151,7 @@ export async function completeHuntRun(runId: number, finalText: string): Promise
   } catch (err) {
     updateHuntRun(runId, { status: 'failed', rawText: finalText, error: (err as Error).message, finishedAt: deps.now() });
     const excerpt = finalText.trim().slice(0, 600);
-    await sendTracked(hunt, runId, formatFailure(hunt, runId, `הסוכן סיים בלי דוח תקין.${excerpt ? `\nמה שכתב:\n${excerpt}` : ''}`, 'failed'), huntKeyboard(hunt.id, { retry: true }));
+    await sendTracked(hunt, runId, formatFailure(hunt, runId, `הסוכן סיים בלי דוח תקין.${excerpt ? `\nמה שכתב:\n${excerpt}` : ''}`, 'failed'), huntKeyboard(hunt.id, { retry: true, ...stopFor(hunt) }));
     return getHuntRun(runId)!;
   }
 
@@ -161,6 +166,21 @@ export async function completeHuntRun(runId: number, finalText: string): Promise
     skillOut = saveHuntSkill(hunt.id, withOwnerNotes(cur.content, stillPending), 'owner', { changes: stillPending.map((f) => `owner note #${f.id}`) });
   }
 
+  const appliedSet = new Set(applied);
+  const feedbackTexts = listHuntFeedback(hunt.id, 200).filter((f) => appliedSet.has(f.id)).reverse().map((f) => f.text);
+
+  if (hunt.kind === 'price') {
+    // Compare with the history before this run, then add this run's offers to it.
+    const prices = summarizePrices(report.offers, listHuntPrices(hunt.id, { limit: 5000 }));
+    addHuntPrices(hunt.id, runId, report.offers.map(({ priceText: _p, deal: _d, dealReason: _r, ...o }) => o), deps.now());
+    updateHuntRun(runId, { status: 'done', report: { ...report, prices: { best: prices.best?.total ?? null, vsLastWeek: prices.vsLastWeek, previousLow: prices.previousLow, deal: prices.deal?.reason ?? null } }, rawText: finalText, skillVersionOut: skillOut ?? undefined, finishedAt: deps.now() });
+    if (prices.deal) await sendTracked(hunt, runId, formatDealAlert(hunt, prices.deal));
+    await sendTracked(hunt, runId, formatPriceDigest({
+      hunt, runId, report, prices, skillIn: run.skillVersionIn, skillOut, appliedFeedback: feedbackTexts, date: dateHe(run.startedAt),
+    }), huntKeyboard(hunt.id, stopFor(hunt)));
+    return getHuntRun(runId)!;
+  }
+
   // Listings. A match is alerted once; one whose alert didn't go out (Telegram down) is retried next run.
   for (const l of report.listings) upsertHuntListing(hunt.id, runId, l);
   const newMatches = listHuntListings(hunt.id, { verdict: 'match', limit: 500 }).filter((l) => !l.alertedAt).reverse();
@@ -170,8 +190,6 @@ export async function completeHuntRun(runId: number, finalText: string): Promise
     // not marked when Telegram failed, so the next run alerts it again
     if (await sendTracked(hunt, runId, formatMatchAlert(hunt, m))) markHuntListingAlerted(m.id);
   }
-  const appliedSet = new Set(applied);
-  const feedbackTexts = listHuntFeedback(hunt.id, 200).filter((f) => appliedSet.has(f.id)).reverse().map((f) => f.text);
   await sendTracked(hunt, runId, formatDigest({
     hunt, runId, report, newMatches: newMatches.length, skillIn: run.skillVersionIn, skillOut,
     appliedFeedback: feedbackTexts, date: dateHe(run.startedAt),
@@ -182,7 +200,7 @@ export async function completeHuntRun(runId: number, finalText: string): Promise
 async function failRun(run: HuntRun, reason: string): Promise<void> {
   const hunt = getHunt(run.huntId)!;
   updateHuntRun(run.id, { status: 'failed', error: reason, finishedAt: deps.now() });
-  await sendTracked(hunt, run.id, formatFailure(hunt, run.id, reason, 'failed'), huntKeyboard(hunt.id, { retry: true }));
+  await sendTracked(hunt, run.id, formatFailure(hunt, run.id, reason, 'failed'), huntKeyboard(hunt.id, { retry: true, ...stopFor(hunt) }));
 }
 
 /** One pass over the running runs: finish the ones whose runner task ended. */
