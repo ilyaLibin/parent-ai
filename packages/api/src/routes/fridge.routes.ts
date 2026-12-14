@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { runFridgeTurn } from '../services/fridge.service.js';
+import { runFridgeTurn, finishFridgeTiming, FridgeTimer, type Step } from '../services/fridge.service.js';
 import { synthesizeSpeech, FRIDGE_TTS_MODEL, FRIDGE_TTS_VOICE } from '../services/tts.gemini.js';
 import { isWav, wavDurationMs } from '../services/wav.js';
 import { parseRange } from '../services/recipe.feed.js';
@@ -34,6 +34,12 @@ function audioResponse(wav: Buffer, headers: Record<string, string>): Response {
   });
 }
 
+function timeSave(timer: FridgeTimer, save: () => void): void {
+  const t = Date.now();
+  save();
+  timer.add('save', Date.now() - t);
+}
+
 // Header values must be ASCII; the text is for logs/debugging only.
 const textHeader = (s: string) => encodeURIComponent(s).slice(0, 1500);
 
@@ -44,8 +50,11 @@ fridge.post('/fridge/talk', async (c) => {
   const len = Number(c.req.header('Content-Length') || 0);
   if (len > MAX_BODY_BYTES) return c.json({ error: 'Audio too large' }, 413);
 
+  const timer = new FridgeTimer();
   const contentType = (c.req.header('Content-Type') || '').split(';')[0].trim().toLowerCase();
+  const readT = Date.now();
   const body = Buffer.from(await c.req.arrayBuffer());
+  timer.add('read', Date.now() - readT);
   if (body.length > MAX_BODY_BYTES) return c.json({ error: 'Audio too large' }, 413);
   if (body.length === 0) return c.json({ error: 'Empty body' }, 400);
 
@@ -73,26 +82,34 @@ fridge.post('/fridge/talk', async (c) => {
 
   let turn;
   try {
-    turn = await runFridgeTurn({ sessionId, deviceId, audio, text, audioInfo });
+    turn = await runFridgeTurn({ sessionId, deviceId, audio, text, audioInfo, timer });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    const runId = (err as { runId?: number }).runId;
-    if (audio && runId) saveFridgeAudio(runId, 'in', body);
+    const { runId, steps } = err as { runId?: number; steps?: Step[] };
+    if (audio && runId) timeSave(timer, () => saveFridgeAudio(runId, 'in', body));
     console.error(`[fridge] turn failed (${deviceId ?? 'unknown'}):`, msg);
     if (json) return c.json({ error: msg, sessionId }, 502);
     // Speak the failure: the device only plays a 2xx reply, otherwise it just beeps.
     try {
-      const wav = await synthesizeSpeech(SORRY);
-      if (runId) saveFridgeAudio(runId, 'out', wav);
+      const wav = await timer.time('tts', () => synthesizeSpeech(SORRY));
+      if (runId) {
+        saveFridgeAudio(runId, 'out', wav);
+        if (steps) console.log(`[fridge] run ${runId} ${finishFridgeTiming(runId, steps, timer)}`);
+      }
       return audioResponse(wav, { 'X-Fridge-Followup': '0', 'X-Fridge-Error': '1', 'X-Session-Id': sessionId });
     } catch {
       return c.json({ error: msg }, 502);
     }
   }
 
-  if (audio) saveFridgeAudio(turn.runId, 'in', body);
+  if (audio) timeSave(timer, () => saveFridgeAudio(turn.runId, 'in', body));
   console.log(`[fridge] ${deviceId ?? '-'} heard="${turn.heard}" said="${turn.speech}" added=${turn.added.length} followup=${turn.followup}`);
-  if (json) return c.json({ sessionId, ...turn });
+  const result = { heard: turn.heard, speech: turn.speech, followup: turn.followup, added: turn.added, completed: turn.completed, runId: turn.runId };
+  if (json) {
+    const timing = finishFridgeTiming(turn.runId, turn.steps, timer);
+    console.log(`[fridge] run ${turn.runId} ${timing}`);
+    return c.json({ sessionId, ...result, timing: timer.toJSON() });
+  }
 
   const headers = {
     'X-Fridge-Followup': turn.followup ? '1' : '0',
@@ -100,13 +117,15 @@ fridge.post('/fridge/talk', async (c) => {
     'X-Session-Id': sessionId,
   };
   try {
-    const wav = await synthesizeSpeech(turn.speech);
+    const wav = await timer.time('tts', () => synthesizeSpeech(turn.speech));
     saveFridgeAudio(turn.runId, 'out', wav);
+    console.log(`[fridge] run ${turn.runId} ${finishFridgeTiming(turn.runId, turn.steps, timer)}`);
     return audioResponse(wav, headers);
   } catch (err) {
     // The list is already updated — a 2xx with no audio makes the device play its "OK" beep.
     console.error('[fridge] TTS failed:', err instanceof Error ? err.message : err);
-    return c.json({ sessionId, ...turn, followup: false, tts: 'failed' }, 200, { ...headers, 'X-Fridge-Followup': '0' });
+    console.log(`[fridge] run ${turn.runId} ${finishFridgeTiming(turn.runId, turn.steps, timer)}`);
+    return c.json({ sessionId, ...result, followup: false, tts: 'failed' }, 200, { ...headers, 'X-Fridge-Followup': '0' });
   }
 });
 

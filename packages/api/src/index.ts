@@ -15,6 +15,10 @@ async function main() {
     console.log(`API server running on http://localhost:${PORT}`);
   });
 
+  // Fridge speaker: find the shopping list id in the background, so the first turn doesn't wait for it.
+  const { warmFridge } = await import('./services/fridge.service.js');
+  warmFridge();
+
   const { startHarelKeepAlive } = await import('./services/harel.service.js');
   startHarelKeepAlive();
 
