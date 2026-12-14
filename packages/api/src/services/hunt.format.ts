@@ -24,7 +24,8 @@ const VERDICT_ICON = { match: '✅', maybe: '❔', rejected: '❌' } as const;
 function listingLine(l: HuntListingReport, withLink: boolean): string {
   const bits = [l.title ?? '(ללא כותרת)', l.price, l.location].filter(Boolean).join(' — ');
   const why = l.reason ? `\n   ${l.verdict === 'rejected' ? 'נדחה: ' : ''}${l.reason}` : '';
-  return `${VERDICT_ICON[l.verdict]} ${bits}${why}${withLink ? `\n   ${l.url}` : ''}`;
+  const details = l.details && l.verdict !== 'rejected' ? `\n   ${l.details}` : '';
+  return `${VERDICT_ICON[l.verdict]} ${bits}${why}${details}${withLink ? `\n   ${l.url}` : ''}`;
 }
 
 export function formatDigest(p: {
@@ -64,8 +65,8 @@ export function formatDigest(p: {
   return out.join('\n');
 }
 
-export function formatMatchAlert(hunt: Hunt, l: HuntListingReport): string {
-  const lines = [`🎯 ${hunt.name}: נמצאה התאמה!`, l.title ?? '', l.price ? `💰 ${l.price}` : '', l.location ? `📍 ${l.location}` : '', l.site ? `אתר: ${l.site}` : '', l.reason ?? '', l.url];
+export function formatMatchAlert(hunt: Hunt, l: Omit<HuntListingReport, 'details'> & { details?: string | null }): string {
+  const lines = [`🎯 ${hunt.name}: נמצאה התאמה!`, l.title ?? '', l.price ? `💰 ${l.price}` : '', l.location ? `📍 ${l.location}` : '', l.site ? `מקור: ${l.site}` : '', l.reason ?? '', l.details ?? '', l.url];
   return lines.filter(Boolean).join('\n');
 }
 

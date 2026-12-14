@@ -256,7 +256,7 @@ export function registerTools(server: McpServer): void {
     'list_hunts',
     {
       title: 'List hunts',
-      description: 'Weekly searches for something to buy (e.g. a wooden shed): status, schedule, last run, skill version.',
+      description: 'Weekly searches for something to buy (e.g. a lumber-yard business for sale): status, schedule, last run, skill version.',
       inputSchema: {},
     },
     async () => json(await request('/hunts'))
@@ -268,7 +268,7 @@ export function registerTools(server: McpServer): void {
       title: 'Get hunt',
       description: 'One hunt (id or slug) with its current skill file, recent runs and owner notes; optionally its listings or an older skill version.',
       inputSchema: {
-        hunt: z.string().describe('Hunt id or slug, e.g. "wooden-shed"'),
+        hunt: z.string().describe('Hunt id or slug, e.g. "lumber-yard-business"'),
         listings: z.enum(['all', 'match', 'maybe', 'rejected']).optional().describe('Also return the listings seen'),
         skillVersion: z.number().int().positive().optional().describe('Return this skill version instead'),
       },

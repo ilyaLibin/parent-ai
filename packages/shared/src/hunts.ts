@@ -1,6 +1,6 @@
 import { db } from './db.js';
 
-// Hunts: long-running searches for something to buy (a used wooden shed, …). Each run is a
+// Hunts: long-running searches for something to buy (a lumber-yard business, …). Each run is a
 // Claude Code browser task on the host runner that reads and rewrites the hunt's "skill" —
 // a markdown playbook of which sites work, which queries and filters to use, what to reject.
 // Every skill version, run report and listing seen is kept so the history can be queried.
@@ -58,6 +58,7 @@ db.exec(`
     first_run_id INTEGER NOT NULL,
     last_run_id INTEGER NOT NULL,
     alerted_at INTEGER,
+    details TEXT,
     UNIQUE (hunt_id, url)
   );
   CREATE TABLE IF NOT EXISTS hunt_feedback (
@@ -73,6 +74,11 @@ db.exec(`
     run_id INTEGER
   );
 `);
+
+// Migrate: hunt_listings.details (facts the brief asks for: turnover, what's included, broker…)
+if (!(db.pragma('table_info(hunt_listings)') as { name: string }[]).some((c) => c.name === 'details')) {
+  db.exec('ALTER TABLE hunt_listings ADD COLUMN details TEXT');
+}
 
 export const HUNT_STATUSES = ['active', 'found', 'stopped', 'expired'] as const;
 export type HuntStatus = (typeof HUNT_STATUSES)[number];
@@ -127,6 +133,7 @@ export interface HuntListing {
   location: string | null;
   verdict: ListingVerdict;
   reason: string | null;
+  details: string | null;
   firstRunId: number;
   lastRunId: number;
   alertedAt: number | null;
@@ -298,27 +305,27 @@ export function updateHuntRun(id: number, patch: Partial<{ status: HuntRunStatus
 
 interface ListingRow {
   id: number; url: string; site: string | null; title: string | null; price: string | null; location: string | null;
-  verdict: ListingVerdict; reason: string | null; first_run_id: number; last_run_id: number; alerted_at: number | null;
+  verdict: ListingVerdict; reason: string | null; details: string | null; first_run_id: number; last_run_id: number; alerted_at: number | null;
 }
 
 function toListing(r: ListingRow): HuntListing {
   return {
     id: r.id, url: r.url, site: r.site, title: r.title, price: r.price, location: r.location, verdict: r.verdict,
-    reason: r.reason, firstRunId: r.first_run_id, lastRunId: r.last_run_id, alertedAt: r.alerted_at,
+    reason: r.reason, details: r.details ?? null, firstRunId: r.first_run_id, lastRunId: r.last_run_id, alertedAt: r.alerted_at,
   };
 }
 
 /** Insert or refresh a listing; returns it and whether it was new to this hunt. */
-export function upsertHuntListing(huntId: number, runId: number, l: { url: string; site?: string | null; title?: string | null; price?: string | null; location?: string | null; verdict: ListingVerdict; reason?: string | null }): { listing: HuntListing; isNew: boolean } {
+export function upsertHuntListing(huntId: number, runId: number, l: { url: string; site?: string | null; title?: string | null; price?: string | null; location?: string | null; verdict: ListingVerdict; reason?: string | null; details?: string | null }): { listing: HuntListing; isNew: boolean } {
   const existing = db.prepare('SELECT * FROM hunt_listings WHERE hunt_id = ? AND url = ?').get(huntId, l.url) as ListingRow | undefined;
   if (existing) {
     db.prepare(`UPDATE hunt_listings SET site = COALESCE(?, site), title = COALESCE(?, title), price = COALESCE(?, price),
-      location = COALESCE(?, location), verdict = ?, reason = COALESCE(?, reason), last_run_id = ? WHERE id = ?`)
-      .run(l.site ?? null, l.title ?? null, l.price ?? null, l.location ?? null, l.verdict, l.reason ?? null, runId, existing.id);
+      location = COALESCE(?, location), verdict = ?, reason = COALESCE(?, reason), details = COALESCE(?, details), last_run_id = ? WHERE id = ?`)
+      .run(l.site ?? null, l.title ?? null, l.price ?? null, l.location ?? null, l.verdict, l.reason ?? null, l.details ?? null, runId, existing.id);
     return { listing: toListing(db.prepare('SELECT * FROM hunt_listings WHERE id = ?').get(existing.id) as ListingRow), isNew: false };
   }
-  const r = db.prepare(`INSERT INTO hunt_listings (hunt_id, url, site, title, price, location, verdict, reason, first_run_id, last_run_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(huntId, l.url, l.site ?? null, l.title ?? null, l.price ?? null, l.location ?? null, l.verdict, l.reason ?? null, runId, runId);
+  const r = db.prepare(`INSERT INTO hunt_listings (hunt_id, url, site, title, price, location, verdict, reason, details, first_run_id, last_run_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(huntId, l.url, l.site ?? null, l.title ?? null, l.price ?? null, l.location ?? null, l.verdict, l.reason ?? null, l.details ?? null, runId, runId);
   return { listing: toListing(db.prepare('SELECT * FROM hunt_listings WHERE id = ?').get(Number(r.lastInsertRowid)) as ListingRow), isNew: true };
 }
 

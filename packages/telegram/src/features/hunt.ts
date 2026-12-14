@@ -3,7 +3,7 @@ import * as api from '../api-client.js';
 import { isOwnerChat } from '../ig-relogin.js';
 import { huntCallback, huntStatusLine } from '../hunt-format.js';
 
-// Hunts: weekly Claude Code searches (e.g. a wooden shed). The api sends their digests and
+// Hunts: weekly Claude Code searches (e.g. a lumber-yard business for sale). The api sends their digests and
 // alerts; here a reply to any of those messages becomes an instruction for the next run
 // ("נמצא" stops the hunt), the digest's buttons run it now / stop it, and /hunts lists them.
 

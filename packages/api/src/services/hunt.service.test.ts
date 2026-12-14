@@ -238,3 +238,19 @@ test('a match alert that Telegram refused is sent again after the next run', asy
   assert.ok(realSend.some((m) => m.text.includes('נמצאה התאמה')));
   assert.ok(listHuntListings(hunt.id, { verdict: 'match' })[0].alertedAt);
 });
+
+test('listing details are kept and shown for matches; the seed is a lumber-yard business, not a shed', async () => {
+  const f = fake();
+  const hunt = newHunt('t-details');
+  const r = await startHuntRun(hunt.id, 'manual');
+  f.finish(r.started ? r.runnerTaskId : 0, 'done', report({ listings: [
+    { url: 'https://example.com/biz/1', site: 'Yad2', title: 'מחסן עצים פעיל למכירה', price: '1.2M ₪', location: 'עפולה', verdict: 'match', reason: 'מחסן עצים עם חיתוך', details: 'מחזור 4M, כולל מלאי ומלגזה, מבנה בשכירות' },
+  ] }));
+  await pollHuntRuns();
+  assert.equal(listHuntListings(hunt.id)[0].details, 'מחזור 4M, כולל מלאי ומלגזה, מבנה בשכירות');
+  assert.ok(f.sent.some((m) => m.text.includes('נמצאה התאמה') && m.text.includes('כולל מלאי ומלגזה')));
+  assert.ok(f.sent.at(-1)!.text.includes('מחזור 4M'));
+  const { LUMBER_BRIEF, LUMBER_SKILL } = await import('./hunt.seed.js');
+  assert.ok(LUMBER_BRIEF.includes('קורות') && LUMBER_BRIEF.includes('rejected = מחסני עץ לגינה'));
+  assert.ok(LUMBER_SKILL.includes('UNVERIFIED'));
+});

@@ -13,7 +13,12 @@ export const SITE_STATUSES = ['ok', 'no_results', 'login_required', 'blocked', '
 export type SiteStatus = (typeof SITE_STATUSES)[number];
 
 export interface HuntSiteReport { name: string; url: string | null; status: SiteStatus; listingsSeen: number | null; note: string | null }
-export interface HuntListingReport { url: string; site: string | null; title: string | null; price: string | null; location: string | null; verdict: ListingVerdict; reason: string | null }
+export interface HuntListingReport {
+  url: string; site: string | null; title: string | null; price: string | null; location: string | null;
+  verdict: ListingVerdict; reason: string | null;
+  /** Facts the brief asks for (e.g. turnover, what's included, broker), Hebrew, short. */
+  details: string | null;
+}
 
 export interface HuntReport {
   summary: string;
@@ -27,8 +32,8 @@ export interface HuntReport {
 
 const REPORT_SHAPE = `{
   "summary": "one line, Hebrew",
-  "sites": [{ "name": "Yad2", "url": "https://… (the search URL you used)", "status": "ok | no_results | login_required | blocked | error", "listingsSeen": 12, "note": "Hebrew, short" }],
-  "listings": [{ "url": "https://… (the listing itself)", "site": "Yad2", "title": "…", "price": "2,500 ₪", "location": "כרמיאל", "verdict": "match | maybe | rejected", "reason": "Hebrew, short — why it fits or why rejected" }],
+  "sites": [{ "name": "site name", "url": "https://… (the search URL you used)", "status": "ok | no_results | login_required | blocked | error", "listingsSeen": 12, "note": "Hebrew, short" }],
+  "listings": [{ "url": "https://… (the listing itself)", "site": "site name", "title": "…", "price": "asking price as written, or null", "location": "city / area", "verdict": "match | maybe | rejected", "reason": "Hebrew, short — why it fits or why rejected", "details": "Hebrew, short — the facts the brief asks you to report, or null" }],
   "learned": ["Hebrew, one line per skill change: what you added/dropped/changed and why"],
   "feedbackApplied": [12],
   "skillChanged": true,
@@ -78,16 +83,17 @@ List the ids you applied in "feedbackApplied".
 ${known}
 
 ## How to work
-- Follow the skill: start with its best sites and its saved search URLs, queries and filters.
-  Use Google only to discover a new site when the skill says coverage is thin or the owner asked.
+- Follow the skill: start with its best sources and its saved search URLs, queries and filters.
+  Use Google for the searches the skill lists, or to discover a new source when coverage is thin or the owner asked.
 - Budget: about ${HUNT_MAX_TURNS} steps and ${HUNT_TIMEOUT_MIN} minutes. Read a results page in one go (one snapshot,
   or one browser_evaluate script that returns title/price/location/link for every result). About 4–7 sites.
 - A login wall or CAPTCHA: don't log in, don't use bin/need-login, bin/ask or bin/notify — mark the
   site "login_required" or "blocked", note it, and move on.
 - Never contact sellers, never submit forms, never pay.
-- Judge each new listing against the brief: "match" (fits and looks available — worth contacting the
-  seller), "maybe" (could fit, something unclear), "rejected" (short reason: not wood, too small,
-  too far, sold, a wanted-ad, a service not a product…). Report the listing's own URL, not the search page.
+- Judge each new listing strictly against the brief and its match / maybe / reject rules: "match" (fits
+  and looks available — worth contacting the seller), "maybe" (could fit, something unclear), "rejected"
+  (with a short reason taken from the brief's reject rules, or: sold, a wanted-ad, too far…). Report the
+  listing's own URL, not the search page, and put the facts the brief asks for in "details".
 - Update the skill — it is what you will know next week. Keep what worked (exact search URLs with
   filters, categories, sort order), drop or demote what didn't (say why and when), add rejection rules
   you learned. Markdown, under ~6000 characters. No personal details of the owner.
@@ -153,7 +159,7 @@ export function parseHuntReport(text: string): HuntReport {
     if (!url || seenUrls.has(url)) return [];
     seenUrls.add(url);
     const verdict = VERDICTS.includes(o.verdict as ListingVerdict) ? (o.verdict as ListingVerdict) : 'maybe';
-    return [{ url, site: clip(o.site, 60), title: clip(o.title, 160), price: clip(o.price, 40), location: clip(o.location, 80), verdict, reason: clip(o.reason, 300) }];
+    return [{ url, site: clip(o.site, 60), title: clip(o.title, 160), price: clip(o.price, 60), location: clip(o.location, 80), verdict, reason: clip(o.reason, 300), details: clip(o.details, 500) }];
   });
   const learned = (Array.isArray(raw.learned) ? raw.learned : []).slice(0, 15).flatMap((x) => clip(x, 300) ?? []);
   const feedbackApplied = (Array.isArray(raw.feedbackApplied) ? raw.feedbackApplied : [])
