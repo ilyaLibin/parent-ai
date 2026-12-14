@@ -149,7 +149,7 @@ export function pruneFridgeAudio(keep = FRIDGE_AUDIO_KEEP, dir = fridgeAudioDir(
 
 // ---------------- acknowledgement clip ----------------
 /** What the device plays right after the button is released, while the real turn runs. */
-export const ACK_TEXT = 'רגע, מטפל בזה.';
+export const ACK_TEXT = 'Yep!';
 
 /** ack-<hash>.wav: the hash covers text + model + voice, so changing any of them regenerates it.
  *  The name never matches the per-turn pattern, so retention leaves it alone. */
