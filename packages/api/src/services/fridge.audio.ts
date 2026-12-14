@@ -1,4 +1,6 @@
-import { mkdirSync, readdirSync, unlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readdirSync, unlinkSync, writeFileSync, existsSync, renameSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 
 /*
@@ -143,4 +145,40 @@ export function pruneFridgeAudio(keep = FRIDGE_AUDIO_KEEP, dir = fridgeAudioDir(
     try { unlinkSync(join(dir, f)); removed++; } catch { /* already gone */ }
   }
   return removed;
+}
+
+// ---------------- acknowledgement clip ----------------
+/** What the device plays right after the button is released, while the real turn runs. */
+export const ACK_TEXT = 'רגע, מטפל בזה.';
+
+/** ack-<hash>.wav: the hash covers text + model + voice, so changing any of them regenerates it.
+ *  The name never matches the per-turn pattern, so retention leaves it alone. */
+export function ackFileName(text: string, model: string, voice: string): string {
+  return `ack-${createHash('sha256').update(`${text}\n${model}\n${voice}`).digest('hex').slice(0, 16)}.wav`;
+}
+
+const ackInFlight = new Map<string, Promise<Buffer>>();
+
+/** Cached on disk; generated on first request only. Throws if TTS fails (nothing is cached then). */
+export async function getAckWav(
+  synth: (text: string) => Promise<Buffer>, model: string, voice: string, text = ACK_TEXT, dir = fridgeAudioDir(),
+): Promise<Buffer> {
+  const path = join(dir, ackFileName(text, model, voice));
+  let p = ackInFlight.get(path);
+  if (!p) {
+    p = (async () => {
+      try { return await readFile(path); } catch { /* not cached yet */ }
+      const wav = await synth(text);
+      try {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(`${path}.tmp`, wav);
+        renameSync(`${path}.tmp`, path);
+      } catch (err) {
+        console.error('[fridge] caching ack audio failed:', err instanceof Error ? err.message : err);
+      }
+      return wav;
+    })().finally(() => ackInFlight.delete(path));
+    ackInFlight.set(path, p);
+  }
+  return p;
 }

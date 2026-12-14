@@ -81,3 +81,24 @@ test('saving never throws', () => {
   writeFileSync(file, 'x');
   assert.doesNotThrow(() => saveFridgeAudio(1, 'in', Buffer.from('x'), join(file, 'sub'))); // parent is a file
 });
+
+test('ack: cache key follows text/model/voice, generated once, survives retention', async () => {
+  const { getAckWav, ackFileName } = await import('./fridge.audio.js');
+  const dir = mkdtempSync(join(tmpdir(), 'fridge-'));
+  assert.notEqual(ackFileName('a', 'm', 'v'), ackFileName('b', 'm', 'v'));
+  assert.notEqual(ackFileName('a', 'm', 'v'), ackFileName('a', 'm', 'w'));
+  let calls = 0;
+  const synth = async () => { calls++; return Buffer.from('RIFFwav'); };
+  const [a, b] = await Promise.all([getAckWav(synth, 'm', 'v', 'hi', dir), getAckWav(synth, 'm', 'v', 'hi', dir)]);
+  assert.equal(calls, 1);
+  assert.equal(a.toString(), 'RIFFwav');
+  assert.equal(b.toString(), 'RIFFwav');
+  await getAckWav(synth, 'm', 'v', 'hi', dir);
+  assert.equal(calls, 1);
+  writeFileSync(join(dir, '1-in.wav'), 'x');
+  writeFileSync(join(dir, '2-in.wav'), 'x');
+  pruneFridgeAudio(1, dir);
+  assert.ok(readdirSync(dir).includes(ackFileName('hi', 'm', 'v')));
+  await assert.rejects(getAckWav(async () => { throw new Error('tts down'); }, 'm', 'v', 'other', dir));
+  assert.ok(!readdirSync(dir).includes(ackFileName('other', 'm', 'v')));
+});

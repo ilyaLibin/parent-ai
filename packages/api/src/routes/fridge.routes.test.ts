@@ -39,3 +39,19 @@ test('serves stored turn audio with Range support, 404 otherwise', async () => {
   assert.equal((await fridge.request('/fridge/turns/..%2F..%2Fmessages/in.wav')).status, 404);
   assert.equal((await fridge.request('/fridge/turns/987654/x.wav')).status, 404);
 });
+
+test('ack.wav is served from the disk cache without calling TTS', async () => {
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { ackFileName, ACK_TEXT, fridgeAudioDir } = await import('../services/fridge.audio.js');
+  const { FRIDGE_TTS_MODEL, FRIDGE_TTS_VOICE } = await import('../services/tts.gemini.js');
+  const wav = pcm16ToWav(Buffer.alloc(4800), 24000);
+  mkdirSync(fridgeAudioDir(), { recursive: true });
+  writeFileSync(join(fridgeAudioDir(), ackFileName(ACK_TEXT, FRIDGE_TTS_MODEL, FRIDGE_TTS_VOICE)), wav);
+  // No Gemini key in tests: a TTS call would fail with 502.
+  const res = await fridge.request('/fridge/ack.wav');
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'audio/wav');
+  assert.equal(res.headers.get('cache-control'), 'public, max-age=86400');
+  assert.equal((await res.arrayBuffer()).byteLength, wav.length);
+});

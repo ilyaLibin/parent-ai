@@ -2,10 +2,10 @@ import { Hono } from 'hono';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { runFridgeTurn } from '../services/fridge.service.js';
-import { synthesizeSpeech } from '../services/tts.gemini.js';
+import { synthesizeSpeech, FRIDGE_TTS_MODEL, FRIDGE_TTS_VOICE } from '../services/tts.gemini.js';
 import { isWav, wavDurationMs } from '../services/wav.js';
 import { parseRange } from '../services/recipe.feed.js';
-import { describeAudio, fridgeAudioPath, saveFridgeAudio } from '../services/fridge.audio.js';
+import { describeAudio, fridgeAudioPath, saveFridgeAudio, getAckWav } from '../services/fridge.audio.js';
 
 /*
  * POST /fridge/talk — the fridge speaker (fridge-ai firmware, ESP32-S3).
@@ -108,6 +108,21 @@ fridge.post('/fridge/talk', async (c) => {
     console.error('[fridge] TTS failed:', err instanceof Error ? err.message : err);
     return c.json({ sessionId, ...turn, followup: false, tts: 'failed' }, 200, { ...headers, 'X-Fridge-Followup': '0' });
   }
+});
+
+// Short "one moment" clip the device plays while a turn runs. Cached in data/fridge/, made on first request.
+fridge.get('/fridge/ack.wav', async (c) => {
+  let wav: Buffer;
+  try {
+    wav = await getAckWav(synthesizeSpeech, FRIDGE_TTS_MODEL, FRIDGE_TTS_VOICE);
+  } catch (err) {
+    console.error('[fridge] ack TTS failed:', err instanceof Error ? err.message : err);
+    return c.json({ error: 'TTS failed' }, 502);
+  }
+  return new Response(new Uint8Array(wav), {
+    status: 200,
+    headers: { 'Content-Type': 'audio/wav', 'Content-Length': String(wav.length), 'Cache-Control': 'public, max-age=86400' },
+  });
 });
 
 // What the speaker sent / was answered in one turn (run id of the fridge-talk task run).
