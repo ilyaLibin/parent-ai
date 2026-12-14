@@ -28,9 +28,22 @@ async function ok(res: Response): Promise<Response> {
   return res;
 }
 
-export async function submitBrowserTask(chatId: string, prompt: string): Promise<{ id: number; status: string }> {
-  const t = (await (await ok(await call('/tasks', { method: 'POST', body: { chatId, prompt } }))).json()) as { id: number; status: string };
+export async function submitBrowserTask(
+  chatId: string,
+  prompt: string,
+  /** silent: the runner posts no started/result/failed events — the caller polls getBrowserTask. */
+  opts: { silent?: boolean; maxTurns?: number; timeoutMin?: number } = {},
+): Promise<{ id: number; status: string }> {
+  const t = (await (await ok(await call('/tasks', { method: 'POST', body: { chatId, prompt, ...opts } }))).json()) as { id: number; status: string };
   return { id: t.id, status: t.status };
+}
+
+/** null when the runner doesn't know the task. */
+export async function getBrowserTask(id: number): Promise<BrowserTaskSummary | null> {
+  const res = await call(`/tasks/${id}`);
+  if (res.status === 404) return null;
+  const t = (await (await ok(res)).json()) as BrowserTaskSummary;
+  return { id: t.id, status: t.status, prompt: t.prompt, result: t.result, question: t.question, updatedAt: t.updatedAt };
 }
 
 /** Tasks changed in the last `withinMs`, newest first. */

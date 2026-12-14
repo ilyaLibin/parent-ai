@@ -109,7 +109,17 @@ export function createServer(deps: ServerDeps): http.Server {
 
     if (path === '/tasks' && method === 'POST') {
       const body = await readJson(req);
-      return send(res, 201, scheduler.submit(str(body.chatId, 'chatId'), str(body.prompt, 'prompt')));
+      const limit = (v: unknown, field: string, max: number) => {
+        if (v === undefined || v === null) return undefined;
+        const n = num(v, field);
+        if (n < 1 || n > max) throw new HttpError(400, `${field} must be 1..${max}`);
+        return n;
+      };
+      return send(res, 201, scheduler.submit(str(body.chatId, 'chatId'), str(body.prompt, 'prompt'), {
+        silent: body.silent === true,
+        maxTurns: limit(body.maxTurns, 'maxTurns', 300),
+        timeoutMin: limit(body.timeoutMin, 'timeoutMin', 60),
+      }));
     }
     if (path === '/tasks' && method === 'GET') {
       const recent = Number(url.searchParams.get('recent'));

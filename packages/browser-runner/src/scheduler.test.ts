@@ -226,3 +226,22 @@ test('a stop word on a finished task does not resume it; a task without a sessio
   store.setStatus(b.id, 'failed', { sessionId: null });
   assert.throws(() => sched.message(b.id, 'again'), (e: any) => e.status === 409);
 });
+
+test('a silent task posts no started/result/failed events but keeps its limits', async () => {
+  const { store, sched, calls } = harness();
+  const a = sched.submit('42', 'hunt', { silent: true, maxTurns: 150, timeoutMin: 40 });
+  assert.equal(calls[0].input.maxTurns, 150);
+  assert.equal(calls[0].input.timeoutMs, 40 * 60_000);
+  sched.notify(a.id, calls[0].input.secret, 'note');
+  calls[0].finish(ok('{"x":1}'));
+  await tick();
+  assert.equal(store.get(a.id)!.status, 'done');
+  assert.equal(store.get(a.id)!.result, '{"x":1}');
+  assert.deepEqual(store.events(0).map((e) => e.type), ['notify']);
+  const b = sched.submit('42', 'hunt2', { silent: true });
+  calls[1].finish({ kind: 'error', sessionId: 's2', reason: 'boom', auth: false });
+  await tick();
+  assert.equal(store.get(b.id)!.status, 'failed');
+  assert.deepEqual(store.events(0).map((e) => e.type), ['notify']);
+  assert.equal(store.recent(0, 10).length, 0); // left out of the chat agent's context
+});

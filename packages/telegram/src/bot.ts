@@ -8,6 +8,7 @@ import { feedFeature } from './features/feed.js';
 import { igLoginFeature } from './features/ig-login.js';
 import { browserFeature, startBrowserEvents } from './features/browser.js';
 import { quickFeature } from './features/quick.js';
+import { huntFeature } from './features/hunt.js';
 import { botCommands } from './quick-actions.js';
 import { startPendingReels } from './features/pending.js';
 
@@ -22,6 +23,9 @@ export const bot = new Bot(token);
 bot.use(summaryFeature);
 bot.use(statusFeature);
 bot.use(checklistFeature);
+
+// Hunts (weekly searches): replies to their digests become instructions for the next run
+bot.use(huntFeature);
 
 // Browser agent (replies to its questions, /web, /browser, /webstop) — before the login-code
 // handler, since an answer to the agent may be a code too

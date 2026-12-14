@@ -45,7 +45,7 @@ function tail(s: string, n = 300): string {
   return t.length > n ? t.slice(-n) : t;
 }
 
-export function parseOutcome(code: number | null, stdout: string, stderr: string, timedOut: boolean): RunOutcome {
+export function parseOutcome(code: number | null, stdout: string, stderr: string, timedOut: boolean, timeoutMs = RUN_TIMEOUT_MS): RunOutcome {
   let json: { is_error?: boolean; result?: string; session_id?: string; subtype?: string } | null = null;
   try {
     // --output-format json prints one object; be lenient about leading noise.
@@ -56,7 +56,7 @@ export function parseOutcome(code: number | null, stdout: string, stderr: string
   }
   const sessionId = json?.session_id ?? null;
   if (timedOut) {
-    return { kind: 'error', sessionId, reason: `stopped after ${RUN_TIMEOUT_MS / 60_000} min`, auth: false };
+    return { kind: 'error', sessionId, reason: `stopped after ${Math.round(timeoutMs / 60_000)} min`, auth: false };
   }
   if (json && !json.is_error && code === 0 && sessionId) {
     return { kind: 'finished', sessionId, text: (json.result ?? '').trim() };
@@ -69,7 +69,7 @@ export function parseOutcome(code: number | null, stdout: string, stderr: string
 
 export async function runClaude(
   spawner: Spawner,
-  opts: { prompt: string; resume?: string; sessionId?: string; maxTurns?: number; taskId: number; secret: string; workspace: string; localUrl: string; oauthToken: string },
+  opts: { prompt: string; resume?: string; sessionId?: string; maxTurns?: number; timeoutMs?: number; taskId: number; secret: string; workspace: string; localUrl: string; oauthToken: string },
 ): Promise<RunOutcome> {
   const env: Record<string, string> = {
     CLAUDE_CODE_OAUTH_TOKEN: opts.oauthToken,
@@ -79,8 +79,9 @@ export async function runClaude(
     PATH: [join(homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].join(':'),
     HOME: homedir(),
   };
-  const r = await spawner(claudeArgs(opts), env, opts.workspace, RUN_TIMEOUT_MS);
-  return parseOutcome(r.code, r.stdout, r.stderr, r.timedOut);
+  const timeoutMs = opts.timeoutMs ?? RUN_TIMEOUT_MS;
+  const r = await spawner(claudeArgs(opts), env, opts.workspace, timeoutMs);
+  return parseOutcome(r.code, r.stdout, r.stderr, r.timedOut, timeoutMs);
 }
 
 /** The real spawner; `onChild` lets the scheduler kill a run on cancel. */

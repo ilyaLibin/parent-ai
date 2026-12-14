@@ -104,3 +104,26 @@ export async function sendTelegramWebApp(text: string, buttonText: string, url: 
 export async function sendTelegramWithKeyboard(text: string, inlineKeyboard: InlineKeyboard): Promise<void> {
   await sendRaw({ text, reply_markup: { inline_keyboard: inlineKeyboard } });
 }
+
+/**
+ * Plain text (no parse_mode, no link previews) to the owner's chat, optionally with inline
+ * buttons; returns the sent message's id so a reply to it can be traced back.
+ */
+export async function sendTelegramTracked(text: string, inlineKeyboard?: InlineKeyboard): Promise<number> {
+  if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) {
+    throw new Error('TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set in .env');
+  }
+  const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chat_id: TELEGRAM_CHAT_ID,
+      text,
+      link_preview_options: { is_disabled: true },
+      ...(inlineKeyboard ? { reply_markup: { inline_keyboard: inlineKeyboard } } : {}),
+    }),
+  });
+  const body = (await res.json().catch(() => null)) as { ok?: boolean; result?: { message_id: number }; description?: string } | null;
+  if (!res.ok || !body?.result) throw new Error(`Telegram API error ${res.status}: ${body?.description ?? ''}`);
+  return body.result.message_id;
+}

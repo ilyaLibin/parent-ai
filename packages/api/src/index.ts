@@ -17,6 +17,12 @@ async function main() {
 
   const { startHarelKeepAlive } = await import('./services/harel.service.js');
   startHarelKeepAlive();
+
+  // Hunts: seed the wooden-shed search once, then poll running searches and watch for missed weeks.
+  const { seedHunts } = await import('./services/hunt.seed.js');
+  seedHunts();
+  const { startHuntWatcher } = await import('./services/hunt.service.js');
+  startHuntWatcher();
 }
 
 main();

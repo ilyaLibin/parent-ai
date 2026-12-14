@@ -249,4 +249,56 @@ export function registerTools(server: McpServer): void {
     },
     async ({ id }) => json(await request(`/task-runs/${id}`))
   );
+
+  // --- Hunts (weekly Claude Code browser searches with a self-improving skill) ---
+
+  server.registerTool(
+    'list_hunts',
+    {
+      title: 'List hunts',
+      description: 'Weekly searches for something to buy (e.g. a wooden shed): status, schedule, last run, skill version.',
+      inputSchema: {},
+    },
+    async () => json(await request('/hunts'))
+  );
+
+  server.registerTool(
+    'get_hunt',
+    {
+      title: 'Get hunt',
+      description: 'One hunt (id or slug) with its current skill file, recent runs and owner notes; optionally its listings or an older skill version.',
+      inputSchema: {
+        hunt: z.string().describe('Hunt id or slug, e.g. "wooden-shed"'),
+        listings: z.enum(['all', 'match', 'maybe', 'rejected']).optional().describe('Also return the listings seen'),
+        skillVersion: z.number().int().positive().optional().describe('Return this skill version instead'),
+      },
+    },
+    async ({ hunt, listings, skillVersion }) => {
+      const h = encodeURIComponent(hunt);
+      const out: Record<string, unknown> = { hunt: await request(`/hunts/${h}`) };
+      if (listings) out.listings = await request(`/hunts/${h}/listings${query({ verdict: listings === 'all' ? undefined : listings })}`);
+      if (skillVersion) out.skill = await request(`/hunts/${h}/skill${query({ version: skillVersion })}`);
+      return json(out);
+    }
+  );
+
+  server.registerTool(
+    'get_hunt_run',
+    {
+      title: 'Get hunt run',
+      description: 'One hunt run: status, skill version in/out, the full parsed report (sites, listings, what it learned) and the raw final message.',
+      inputSchema: { id: z.number().int() },
+    },
+    async ({ id }) => json(await request(`/hunt-runs/${id}`))
+  );
+
+  server.registerTool(
+    'add_hunt_note',
+    {
+      title: 'Add an instruction to a hunt',
+      description: 'Same as replying to a hunt digest in Telegram: the note is added to the skill now and applied by the next run. "נמצא"/"found" stops the hunt.',
+      inputSchema: { hunt: z.string().describe('Hunt id or slug'), text: z.string() },
+    },
+    async ({ hunt, text: note }) => json(await request(`/hunts/${encodeURIComponent(hunt)}/feedback`, { method: 'POST', body: { text: note } }))
+  );
 }

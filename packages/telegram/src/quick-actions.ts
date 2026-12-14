@@ -27,6 +27,7 @@ const OTHER_COMMANDS = [
   { command: 'browser', description: '🖥 פתח את הדפדפן של הסוכן' },
   { command: 'webstop', description: '⛔ עצור את משימת הדפדפן' },
   { command: 'profile', description: '🪪 הפרטים שלי לטפסים' },
+  { command: 'hunts', description: '🔎 חיפושים שבועיים (מחסן עץ…)' },
   { command: 'summary', description: '💬 סיכום כל הקבוצות' },
   { command: 'status', description: '🩺 מצב המערכת' },
   { command: 'groups', description: '👥 קבוצות במעקב' },

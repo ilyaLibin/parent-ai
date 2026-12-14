@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { Store, Task } from './store.ts';
+import type { Store, Task, TaskOptions } from './store.ts';
 import type { RunOutcome } from './claude.ts';
 
 // The queue: one claude process at a time. A task that asks the user something (or needs a
@@ -15,6 +15,8 @@ export interface RunInput {
   secret: string;
   /** Turn limit for this run (the wrap-up run gets a small one). */
   maxTurns?: number;
+  /** Time limit for this run (default RUN_TIMEOUT_MS). */
+  timeoutMs?: number;
 }
 
 export type Runner = (task: Task, input: RunInput) => Promise<RunOutcome>;
@@ -62,8 +64,8 @@ export class Scheduler {
     return this.current?.taskId ?? null;
   }
 
-  submit(chatId: string, prompt: string): Task {
-    const t = this.store.createTask(chatId, prompt);
+  submit(chatId: string, prompt: string, opts: TaskOptions = {}): Task {
+    const t = this.store.createTask(chatId, prompt, opts);
     this.kick();
     return this.store.get(t.id)!;
   }
@@ -147,11 +149,12 @@ export class Scheduler {
       prompt: t.pendingInput ?? t.prompt,
       ...(t.sessionId ? { resume: t.sessionId } : { sessionId }),
       secret,
-      ...(wrapUp ? { maxTurns: WRAP_UP_TURNS } : {}),
+      ...(wrapUp ? { maxTurns: WRAP_UP_TURNS } : t.maxTurns ? { maxTurns: t.maxTurns } : {}),
+      ...(t.timeoutMin ? { timeoutMs: t.timeoutMin * 60_000 } : {}),
     };
     this.current = { taskId: t.id, secret, wrapUp };
     this.store.setStatus(t.id, 'running', { pendingInput: null, sessionId });
-    if (!t.sessionId) this.store.addEvent({ taskId: t.id, chatId: t.chatId, type: 'started', text: t.prompt });
+    if (!t.sessionId) this.store.addOutcomeEvent(t, { type: 'started', text: t.prompt });
     this.run(t, input)
       .catch((err): RunOutcome => ({ kind: 'error', sessionId: null, reason: String(err?.message ?? err), auth: false }))
       .then((outcome) => this.finish(t.id, outcome));
@@ -174,13 +177,13 @@ export class Scheduler {
       } else if (outcome.kind === 'finished' && !waiting) {
         const text = outcome.text || 'סיימתי.';
         this.store.setStatus(taskId, 'done', { sessionId, result: text });
-        this.store.addEvent({ taskId, chatId: t.chatId, type: 'result', text });
+        this.store.addOutcomeEvent(t, { type: 'result', text });
       } else {
         const reason = outcome.kind === 'error'
           ? (outcome.auth ? AUTH_FAILED : outcome.maxTurns ? OUT_OF_TURNS : outcome.reason)
           : 'the Claude session id was lost, cannot continue';
         this.store.setStatus(taskId, 'failed', { sessionId, result: reason });
-        this.store.addEvent({ taskId, chatId: t.chatId, type: 'failed', text: reason });
+        this.store.addOutcomeEvent(t, { type: 'failed', text: reason });
       }
     }
     this.kick();

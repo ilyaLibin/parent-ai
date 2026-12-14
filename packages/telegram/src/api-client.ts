@@ -231,3 +231,45 @@ export async function getReadyPendingReels(): Promise<PendingReel[]> {
   if (!res.ok) throw new Error(`pending list: HTTP ${res.status}`);
   return ((await res.json()) as { pending: PendingReel[] }).pending;
 }
+
+// --- Hunts (weekly Claude Code searches, see api hunt.service.ts) ---
+
+export interface HuntSummary {
+  id: number;
+  name: string;
+  status: string;
+  endsAt: number | null;
+  skillVersion: number;
+  schedule: { schedule: string; enabled: boolean } | null;
+  lastRun: { id: number; status: string; startedAt: number; error: string | null } | null;
+  pendingFeedback: number;
+}
+
+export type HuntReplyResult = { action: 'found' | 'saved'; hunt: { id: number; name: string }; skillVersion?: number };
+
+/** null: the message isn't one of a hunt's (or the api is down — let other handlers try). */
+export async function huntReply(messageId: number, text: string): Promise<HuntReplyResult | null> {
+  try {
+    const res = await fetch(`${API_BASE}/hunts/replies`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messageId, text }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    return res.ok ? ((await res.json()) as HuntReplyResult) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function listHunts(): Promise<HuntSummary[]> {
+  return request('/hunts');
+}
+
+export async function runHunt(id: number): Promise<{ started: boolean; reason?: string }> {
+  return request(`/hunts/${id}/run`, { method: 'POST', body: { trigger: 'manual' } });
+}
+
+export async function setHuntStatus(id: number, status: 'found' | 'stopped' | 'active'): Promise<HuntSummary> {
+  return request(`/hunts/${id}`, { method: 'PUT', body: { status } });
+}

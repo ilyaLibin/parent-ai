@@ -17,8 +17,23 @@ export interface Task {
   /** Text to resume the Claude session with when this queued task runs again. */
   pendingInput: string | null;
   result: string | null;
+  /**
+   * Silent tasks (e.g. the api's scheduled searches) post no started/result/failed/expired
+   * events: their owner polls GET /tasks/:id and reports itself. Questions, login requests
+   * and notes still reach the user.
+   */
+  silent: boolean;
+  /** Per-task limits; null = the defaults (MAX_TURNS, RUN_TIMEOUT_MS). */
+  maxTurns: number | null;
+  timeoutMin: number | null;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface TaskOptions {
+  silent?: boolean;
+  maxTurns?: number;
+  timeoutMin?: number;
 }
 
 export type EventType = 'started' | 'notify' | 'question' | 'need_login' | 'result' | 'failed' | 'expired';
@@ -40,14 +55,16 @@ type Patch = Partial<Pick<Task, 'sessionId' | 'question' | 'result' | 'pendingIn
 interface TaskRow {
   id: number; chat_id: string; prompt: string; status: TaskStatus; session_id: string | null;
   question: string | null; question_message_id: number | null; pending_input: string | null;
-  result: string | null; created_at: number; updated_at: number;
+  result: string | null; silent: number | null; max_turns: number | null; timeout_min: number | null;
+  created_at: number; updated_at: number;
 }
 
 function toTask(r: TaskRow): Task {
   return {
     id: r.id, chatId: r.chat_id, prompt: r.prompt, status: r.status, sessionId: r.session_id,
     question: r.question, questionMessageId: r.question_message_id, pendingInput: r.pending_input,
-    result: r.result, createdAt: r.created_at, updatedAt: r.updated_at,
+    result: r.result, silent: !!r.silent, maxTurns: r.max_turns ?? null, timeoutMin: r.timeout_min ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
   };
 }
 
@@ -74,13 +91,17 @@ export class Store {
       CREATE TABLE IF NOT EXISTS viewer_tokens (token TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS task_messages (message_id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL);
     `);
+    const cols = new Set((this.db.prepare('PRAGMA table_info(tasks)').all() as { name: string }[]).map((c) => c.name));
+    if (!cols.has('silent')) this.db.exec('ALTER TABLE tasks ADD COLUMN silent INTEGER NOT NULL DEFAULT 0');
+    if (!cols.has('max_turns')) this.db.exec('ALTER TABLE tasks ADD COLUMN max_turns INTEGER');
+    if (!cols.has('timeout_min')) this.db.exec('ALTER TABLE tasks ADD COLUMN timeout_min INTEGER');
   }
 
-  createTask(chatId: string, prompt: string): Task {
+  createTask(chatId: string, prompt: string, opts: TaskOptions = {}): Task {
     const t = this.now();
     const r = this.db
-      .prepare('INSERT INTO tasks (chat_id, prompt, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
-      .run(chatId, prompt, 'queued', t, t);
+      .prepare('INSERT INTO tasks (chat_id, prompt, status, silent, max_turns, timeout_min, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(chatId, prompt, 'queued', opts.silent ? 1 : 0, opts.maxTurns ?? null, opts.timeoutMin ?? null, t, t);
     return this.get(Number(r.lastInsertRowid))!;
   }
 
@@ -138,15 +159,20 @@ export class Store {
     return r ? this.get(r.task_id) : this.byQuestionMessage(messageId);
   }
 
-  /** Tasks changed since `sinceMs`, newest first. */
+  /** Tasks changed since `sinceMs`, newest first (silent ones report elsewhere, so they're left out). */
   recent(sinceMs: number, limit: number): Task[] {
-    const rows = this.db.prepare('SELECT * FROM tasks WHERE updated_at >= ? ORDER BY updated_at DESC, id DESC LIMIT ?').all(sinceMs, limit);
+    const rows = this.db.prepare('SELECT * FROM tasks WHERE updated_at >= ? AND silent = 0 ORDER BY updated_at DESC, id DESC LIMIT ?').all(sinceMs, limit);
     return (rows as unknown as TaskRow[]).map(toTask);
   }
 
   byQuestionMessage(messageId: number): Task | null {
     const r = this.db.prepare('SELECT * FROM tasks WHERE question_message_id = ?').get(messageId) as TaskRow | undefined;
     return r ? toTask(r) : null;
+  }
+
+  /** Started/result/failed/expired: not for silent tasks, whose owner polls their status. */
+  addOutcomeEvent(t: Task, e: Omit<RunnerEvent, 'seq' | 'taskId' | 'chatId'>): void {
+    if (!t.silent) this.addEvent({ taskId: t.id, chatId: t.chatId, ...e });
   }
 
   addEvent(e: Omit<RunnerEvent, 'seq'>): RunnerEvent {
@@ -174,7 +200,7 @@ export class Store {
     const orphans = this.list().filter((t) => t.status === 'running');
     for (const t of orphans) {
       this.setStatus(t.id, 'failed', { result: 'runner restarted' });
-      this.addEvent({ taskId: t.id, chatId: t.chatId, type: 'failed', text: 'runner restarted' });
+      this.addOutcomeEvent(t, { type: 'failed', text: 'runner restarted' });
     }
     return orphans.map((t) => this.get(t.id)!);
   }
@@ -184,7 +210,7 @@ export class Store {
     const stale = this.list().filter((t) => WAITING.includes(t.status) && t.updatedAt <= cutoff);
     for (const t of stale) {
       this.setStatus(t.id, 'failed', { result: 'expired' });
-      this.addEvent({ taskId: t.id, chatId: t.chatId, type: 'expired', text: 'expired' });
+      this.addOutcomeEvent(t, { type: 'expired', text: 'expired' });
     }
     return stale.map((t) => this.get(t.id)!);
   }

@@ -15,6 +15,7 @@ import { checklist } from './routes/checklist.routes.js';
 import { harel } from './routes/harel.routes.js';
 import { recipes } from './routes/recipe.routes.js';
 import { collections } from './routes/collection.routes.js';
+import { hunts } from './routes/hunt.routes.js';
 
 const app = new Hono();
 
@@ -49,5 +50,6 @@ app.route('/', checklist);
 app.route('/', harel);
 app.route('/', recipes);
 app.route('/', collections);
+app.route('/', hunts);
 
 export { app };
