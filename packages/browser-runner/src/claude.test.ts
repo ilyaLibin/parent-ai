@@ -85,3 +85,15 @@ test('claudeArgs uses the given turn limit', () => {
   const b = claudeArgs({ prompt: 'p' });
   assert.equal(b[b.indexOf('--max-turns') + 1], '100');
 });
+
+test('mcpConfig fills the CDP endpoint in, inline (never in a file)', async () => {
+  const { mcpConfig, claudeArgs } = await import('./claude.ts');
+  const { readFileSync } = await import('node:fs');
+  const tpl = readFileSync(new URL('../agent/.mcp.json', import.meta.url), 'utf8');
+  const out = mcpConfig(tpl, 'ws://127.0.0.1:5555/TOKEN/devtools/browser');
+  const args = JSON.parse(out).mcpServers.playwright.args as string[];
+  assert.equal(args[args.indexOf('--cdp-endpoint') + 1], 'ws://127.0.0.1:5555/TOKEN/devtools/browser');
+  const cli = claudeArgs({ prompt: 'p', mcpConfig: out });
+  assert.equal(cli[cli.indexOf('--mcp-config') + 1], out);
+  assert.ok(cli.includes('--strict-mcp-config'));
+});

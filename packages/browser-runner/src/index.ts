@@ -40,7 +40,7 @@ scheduler = new Scheduler(store, async (task, input) => {
   console.log(`[runner] task ${task.id} ${input.resume ? 'resumes' : 'starts'}`);
   const before = await janitor.beforeRun();
   try {
-    return await runClaude(spawner, { ...input, taskId: task.id, workspace: cfg.agentHome, localUrl, oauthToken: cfg.oauthToken });
+    return await runClaude(spawner, { ...input, taskId: task.id, workspace: cfg.agentHome, localUrl, oauthToken: cfg.oauthToken, cdpEndpoint: keeper.cdpEndpoint() });
   } finally {
     await janitor.afterRun(task.id, before).catch((e) => console.error('[tabs]', e.message));
     // after the scheduler has stored the task's new status: silent tasks' tabs close now
@@ -69,3 +69,14 @@ setInterval(() => {
 }, 60_000).unref();
 
 scheduler.kick(); // tasks queued before a restart
+
+// Chrome is our child (DevTools over a pipe): quit it politely when launchd stops the runner.
+let stopping = false;
+for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(sig, () => {
+    if (stopping) return;
+    stopping = true;
+    console.log(`[runner] ${sig}: closing Chrome`);
+    void keeper.stop().catch(() => undefined).finally(() => process.exit(0));
+  });
+}
