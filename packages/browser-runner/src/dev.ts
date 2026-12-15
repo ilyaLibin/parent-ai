@@ -41,7 +41,8 @@ export interface DevSession {
 
 export const DEV_TURN_TIMEOUT_MS = 60 * 60_000;
 export const DEV_MAX_TURNS = 300;
-export const DEV_PARALLEL = 2;
+/** Default for how many sessions run at once (runner.env DEV_PARALLEL overrides). */
+export const DEV_PARALLEL = 4;
 export const STUCK_AFTER_MS = 10 * 60_000;
 const ACTIVITY_KEEP = 40;
 
@@ -49,6 +50,14 @@ export interface DevConfig {
   repo: string;
   dataDir: string | null;
   oauthToken: string;
+  /** How many sessions run at once; the rest queue. Default DEV_PARALLEL. */
+  parallel?: number;
+}
+
+/** DEV_PARALLEL from runner.env: a whole number 1–16, otherwise the default. */
+export function parseParallel(v: string | undefined): number {
+  const n = Number(v);
+  return v && Number.isInteger(n) && n >= 1 && n <= 16 ? n : DEV_PARALLEL;
 }
 
 export function devSystemPrompt(cfg: DevConfig, branch: string): string {
@@ -235,11 +244,12 @@ export class DevSessions {
     this.db.prepare('UPDATE dev_sessions SET activity_json = ?, last_activity_at = ? WHERE id = ?').run(JSON.stringify(activity), a.at, id);
   }
 
-  /** Start queued sessions while fewer than DEV_PARALLEL run. */
+  /** Start queued sessions while fewer than `parallel` run. */
   kick(): void {
+    const max = this.cfg.parallel ?? DEV_PARALLEL;
     for (;;) {
       const running = (this.db.prepare("SELECT COUNT(*) AS n FROM dev_sessions WHERE status = 'running'").get() as { n: number }).n;
-      if (running >= DEV_PARALLEL) return;
+      if (running >= max) return;
       const next = this.db.prepare("SELECT * FROM dev_sessions WHERE status = 'queued' ORDER BY updated_at LIMIT 1").get() as Row | undefined;
       if (!next) return;
       this.run(toSession(next));
@@ -250,7 +260,17 @@ export class DevSessions {
     if (s.worktree && existsSync(s.worktree) && s.branch) return { branch: s.branch, worktree: s.worktree };
     const branch = `mcp/session-${s.id}`;
     const worktree = join(this.cfg.repo, '.claude', 'worktrees', `mcp-session-${s.id}`);
-    this.git(['fetch', 'origin', 'main'], this.cfg.repo);
+    // Sessions share the repo's .git and may fetch at the same moment (ref lock): one retry, then
+    // go on from the origin/main we already have rather than fail the session.
+    try {
+      this.git(['fetch', 'origin', 'main'], this.cfg.repo);
+    } catch {
+      try {
+        this.git(['fetch', 'origin', 'main'], this.cfg.repo);
+      } catch (err) {
+        console.error(`[dev] git fetch failed, using the local origin/main: ${clip(String((err as Error).message), 200)}`);
+      }
+    }
     this.git(['worktree', 'add', '-B', branch, worktree, 'origin/main'], this.cfg.repo);
     return { branch, worktree };
   }

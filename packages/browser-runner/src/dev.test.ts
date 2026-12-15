@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DevSessions, devArgs, readStreamLine, isStuck, STUCK_AFTER_MS, type LineSpawner } from './dev.ts';
+import { DevSessions, devArgs, readStreamLine, isStuck, parseParallel, DEV_PARALLEL, STUCK_AFTER_MS, type LineSpawner, type Git } from './dev.ts';
 import { summarizeTranscript, scanSessions } from './sessions-scan.ts';
 
 const until = async (f: () => boolean) => {
   for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 5));
 };
 
-function setup() {
+function setup(opts: { parallel?: number; git?: Git } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'dev-'));
   const repo = join(dir, 'repo');
   mkdirSync(join(repo, '.git'), { recursive: true });
@@ -25,8 +25,9 @@ function setup() {
     return { done, kill: () => { run.killed = true; finish(143); } };
   };
   const gitCalls: string[][] = [];
-  const dev = new DevSessions(join(dir, 'dev.db'), { repo, dataDir: '/data', oauthToken: 't' }, spawner, (args) => {
+  const dev = new DevSessions(join(dir, 'dev.db'), { repo, dataDir: '/data', oauthToken: 't', parallel: opts.parallel }, spawner, (args, cwd) => {
     gitCalls.push(args);
+    if (opts.git) opts.git(args, cwd);
     if (args[0] === 'worktree') mkdirSync(args[4], { recursive: true });
     return '';
   });
@@ -81,8 +82,8 @@ test('a session: worktree on its own branch, activity, reply, continue with resu
   assert.equal(dev.get(s.id)!.status, 'stopped');
 });
 
-test('at most 2 run at once; a failed turn keeps its error', async () => {
-  const { dev, runs } = setup();
+test('at most `parallel` run at once; a failed turn keeps its error', async () => {
+  const { dev, runs } = setup({ parallel: 2 });
   const a = dev.start('a');
   dev.start('b');
   const c = dev.start('c');
@@ -92,6 +93,30 @@ test('at most 2 run at once; a failed turn keeps its error', async () => {
   await until(() => runs.length === 3);
   assert.equal(dev.get(a.id)!.status, 'failed');
   assert.match(dev.get(a.id)!.error!, /boom/);
+});
+
+test('default: 4 run at once, each in its own worktree and branch', () => {
+  const { dev, runs } = setup();
+  const ids = [1, 2, 3, 4, 5].map((i) => dev.start(`s${i}`).id);
+  assert.equal(DEV_PARALLEL, 4);
+  assert.equal(runs.length, 4);
+  assert.equal(dev.get(ids[4])!.status, 'queued');
+  const s = ids.slice(0, 4).map((id) => dev.get(id)!);
+  assert.equal(new Set(s.map((x) => x.worktree)).size, 4);
+  assert.equal(new Set(s.map((x) => x.branch)).size, 4);
+});
+
+test('parseParallel: whole numbers 1–16, otherwise the default', () => {
+  assert.equal(parseParallel('3'), 3);
+  assert.equal(parseParallel(undefined), DEV_PARALLEL);
+  for (const bad of ['', '0', '-1', '2.5', 'x', '17']) assert.equal(parseParallel(bad), DEV_PARALLEL);
+});
+
+test('a failed git fetch (ref lock) does not fail the session', () => {
+  const { dev, runs } = setup({ git: (args) => { if (args[0] === 'fetch') throw new Error('cannot lock ref'); return ''; } });
+  const s = dev.start('x');
+  assert.equal(dev.get(s.id)!.status, 'running');
+  assert.equal(runs.length, 1);
 });
 
 test('isStuck: running with no activity for a while', () => {

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { parseParallel } from './dev.ts';
 
 /** Claude's working directory: only CLAUDE.md, .mcp.json, .claude/, bin/, downloads/. */
 export function workspaceDir(home: string): string {
@@ -23,6 +24,8 @@ export interface Config {
   /** Dev sessions (MCP): the repo they branch from, and the live data folder they may use. */
   devRepo: string;
   devDataDir: string | null;
+  /** How many dev sessions run at once (DEV_PARALLEL, default 4). */
+  devParallel: number;
 }
 
 /** KEY=value lines; # comments; optional quotes. */
@@ -55,6 +58,7 @@ export function loadConfig(): Config {
     agentHome,
     stateHome,
     devRepo: env.DEV_REPO ?? join(homedir(), 'Dev', 'parent-ai'),
+    devParallel: parseParallel(env.DEV_PARALLEL),
     devDataDir: env.DEV_DATA_DIR === 'off' ? null : (env.DEV_DATA_DIR ?? join(homedir(), 'parent-ai', 'data')),
   };
 }
