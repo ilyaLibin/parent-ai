@@ -99,3 +99,16 @@ test('a reply to any task message continues it; recent tasks; owner profile', as
   assert.equal(statSync(join(dir, 'OWNER.md')).mode & 0o777, 0o600);
   assert.deepEqual(await (await call('/owner-profile')).json(), { text: 'Name: Test' });
 });
+
+test('GET /health needs no bearer and reports Chrome', async (t) => {
+  const h = harness();
+  const server = createServer({
+    store: h.store, scheduler: h.sched, token: 'T', viewerBase: 'https://x.test/browser/',
+    chromeHealth: async () => ({ tabs: 3, rssMB: 1500 }),
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const r = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/health`);
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { ok: true, busy: false, chrome: { tabs: 3, rssMB: 1500 } });
+});

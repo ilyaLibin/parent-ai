@@ -28,6 +28,8 @@ export interface ServerDeps {
   dev?: DevSessions;
   /** ~/.claude/projects — transcripts of every Claude Code session on this Mac. */
   claudeProjectsDir?: string;
+  /** Chrome state for GET /health (tab count, memory, uptime; no URLs). */
+  chromeHealth?: () => Promise<unknown>;
 }
 
 function devView(s: DevSession, full = false) {
@@ -102,6 +104,11 @@ export function createServer(deps: ServerDeps): http.Server {
       else if (path === '/local/notify') scheduler.notify(taskId, secret, str(body.text, 'text'));
       else throw new HttpError(404, 'not found');
       return send(res, 200, { ok: true });
+    }
+
+    if (path === '/health' && method === 'GET') {
+      const chrome = deps.chromeHealth ? await deps.chromeHealth().catch((e) => ({ error: String(e?.message ?? e) })) : null;
+      return send(res, 200, { ok: true, busy: scheduler.currentTaskId() !== null, chrome });
     }
 
     const auth = String(req.headers.authorization ?? '');

@@ -10,6 +10,7 @@ import { Analyzer } from './analyze.ts';
 import { DevSessions, lineSpawner } from './dev.ts';
 import { ChromeKeeper } from './chrome.ts';
 import { LiveBrowser } from './live.ts';
+import { TabJanitor } from './tabs.ts';
 import { createServer } from './server.ts';
 import { attachViewer, viewerHttp } from './viewer.ts';
 
@@ -37,8 +38,17 @@ scheduler = new Scheduler(store, async (task, input) => {
   // cancelled while Chrome was starting: don't spawn claude for it
   if (store.get(task.id)?.status !== 'running') return { kind: 'error', sessionId: null, reason: 'cancelled', auth: false };
   console.log(`[runner] task ${task.id} ${input.resume ? 'resumes' : 'starts'}`);
-  return runClaude(spawner, { ...input, taskId: task.id, workspace: cfg.agentHome, localUrl, oauthToken: cfg.oauthToken });
+  const before = await janitor.beforeRun();
+  try {
+    return await runClaude(spawner, { ...input, taskId: task.id, workspace: cfg.agentHome, localUrl, oauthToken: cfg.oauthToken });
+  } finally {
+    await janitor.afterRun(task.id, before).catch((e) => console.error('[tabs]', e.message));
+    // after the scheduler has stored the task's new status: silent tasks' tabs close now
+    setTimeout(() => void janitor.sweep().catch((e) => console.error('[tabs]', e.message)), 2000).unref();
+  }
 });
+const janitor = new TabJanitor({ store, browser: keeper, busy: () => scheduler.currentTaskId() !== null, watched: () => live.watching() });
+janitor.start();
 
 const analyzer = new Analyzer(processSpawner(), cfg.oauthToken);
 const dev = new DevSessions(join(cfg.stateHome, 'dev.db'), { repo: cfg.devRepo, dataDir: cfg.devDataDir, oauthToken: cfg.oauthToken }, lineSpawner);
@@ -48,6 +58,7 @@ const server = createServer({
   store, scheduler, token: cfg.token, viewerBase: cfg.viewerBase, analyzer, dev,
   claudeProjectsDir: join(homedir(), '.claude', 'projects'),
   ownerProfilePath: join(cfg.agentHome, 'OWNER.md'),
+  chromeHealth: () => janitor.health(),
   extra: viewerHttp(fileURLToPath(new URL('../public/', import.meta.url))),
 });
 attachViewer(server, { store, scheduler, live });

@@ -65,6 +65,11 @@ export class LiveBrowser implements LiveView {
     return this.connecting;
   }
 
+  /** Someone has the live view open. */
+  watching(): boolean {
+    return this.sinks.size > 0;
+  }
+
   tabs(): TabsInfo {
     return { tabs: [...this.targets.values()], active: this.active };
   }

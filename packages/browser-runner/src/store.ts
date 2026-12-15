@@ -90,6 +90,8 @@ export class Store {
       );
       CREATE TABLE IF NOT EXISTS viewer_tokens (token TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS task_messages (message_id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS task_tabs (target_id TEXT PRIMARY KEY, task_id INTEGER NOT NULL, created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS runner_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);
     const cols = new Set((this.db.prepare('PRAGMA table_info(tasks)').all() as { name: string }[]).map((c) => c.name));
     if (!cols.has('silent')) this.db.exec('ALTER TABLE tasks ADD COLUMN silent INTEGER NOT NULL DEFAULT 0');
@@ -213,6 +215,30 @@ export class Store {
       this.addOutcomeEvent(t, { type: 'expired', text: 'expired' });
     }
     return stale.map((t) => this.get(t.id)!);
+  }
+
+  /** Chrome tabs a task's runs opened (CDP target ids); closed by the tab janitor later. */
+  addTaskTabs(taskId: number, targetIds: string[]): void {
+    const st = this.db.prepare('INSERT OR IGNORE INTO task_tabs (target_id, task_id, created_at) VALUES (?, ?, ?)');
+    for (const id of targetIds) st.run(id, taskId, this.now());
+  }
+
+  taskTabs(): { targetId: string; taskId: number }[] {
+    return (this.db.prepare('SELECT target_id, task_id FROM task_tabs ORDER BY created_at').all() as { target_id: string; task_id: number }[])
+      .map((r) => ({ targetId: r.target_id, taskId: r.task_id }));
+  }
+
+  forgetTabs(targetIds: string[]): void {
+    const st = this.db.prepare('DELETE FROM task_tabs WHERE target_id = ?');
+    for (const id of targetIds) st.run(id);
+  }
+
+  getMeta(key: string): string | null {
+    return (this.db.prepare('SELECT value FROM runner_meta WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? null;
+  }
+
+  setMeta(key: string, value: string): void {
+    this.db.prepare('INSERT OR REPLACE INTO runner_meta (key, value) VALUES (?, ?)').run(key, value);
   }
 
   issueViewerToken(ttlMs: number): string {
