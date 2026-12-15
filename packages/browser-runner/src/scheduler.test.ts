@@ -245,3 +245,18 @@ test('a silent task posts no started/result/failed events but keeps its limits',
   assert.deepEqual(store.events(0).map((e) => e.type), ['notify']);
   assert.equal(store.recent(0, 10).length, 0); // left out of the chat agent's context
 });
+
+test('an isolated task runs (and resumes) with isolated: true; others never do', async () => {
+  const { store, sched, calls } = harness();
+  const a = sched.submit('42', 'prices', { silent: true, isolated: true });
+  assert.equal(store.get(a.id)!.isolated, true);
+  assert.equal(calls[0].input.isolated, true);
+  calls[0].finish({ kind: 'error', sessionId: 's1', reason: 'max', auth: false, maxTurns: true });
+  await tick();
+  assert.equal(calls[1].input.isolated, true); // the wrap-up resume too
+  calls[1].finish(ok('done'));
+  await tick();
+  sched.submit('42', 'web task');
+  assert.equal(calls[2].input.isolated, undefined);
+  assert.equal(store.get(a.id)!.status, 'done');
+});

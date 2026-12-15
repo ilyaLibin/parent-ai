@@ -119,6 +119,7 @@ export function createServer(deps: ServerDeps): http.Server {
         silent: body.silent === true,
         maxTurns: limit(body.maxTurns, 'maxTurns', 300),
         timeoutMin: limit(body.timeoutMin, 'timeoutMin', 60),
+        isolated: body.isolated === true,
       }));
     }
     if (path === '/tasks' && method === 'GET') {

@@ -17,6 +17,8 @@ export interface RunInput {
   maxTurns?: number;
   /** Time limit for this run (default RUN_TIMEOUT_MS). */
   timeoutMs?: number;
+  /** Run in a fresh browser context of its own, disposed afterwards (never the shared profile's). */
+  isolated?: boolean;
 }
 
 export type Runner = (task: Task, input: RunInput) => Promise<RunOutcome>;
@@ -151,6 +153,7 @@ export class Scheduler {
       secret,
       ...(wrapUp ? { maxTurns: WRAP_UP_TURNS } : t.maxTurns ? { maxTurns: t.maxTurns } : {}),
       ...(t.timeoutMin ? { timeoutMs: t.timeoutMin * 60_000 } : {}),
+      ...(t.isolated ? { isolated: true } : {}),
     };
     this.current = { taskId: t.id, secret, wrapUp };
     this.store.setStatus(t.id, 'running', { pendingInput: null, sessionId });

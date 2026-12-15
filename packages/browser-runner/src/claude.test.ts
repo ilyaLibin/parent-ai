@@ -14,6 +14,12 @@ test('claudeArgs adds resume only when given', () => {
   assert.ok(resumed.includes('--strict-mcp-config'));
 });
 
+test('claudeArgs: isolated runs use the isolated MCP config', () => {
+  const at = (a: string[]) => a[a.indexOf('--mcp-config') + 1];
+  assert.equal(at(claudeArgs({ prompt: 'x' })), '.mcp.json');
+  assert.equal(at(claudeArgs({ prompt: 'x', isolated: true })), '.mcp.isolated.json');
+});
+
 test('parseOutcome success', () => {
   const out = parseOutcome(0, '{"type":"result","is_error":false,"result":"נמצא","session_id":"s1"}', '', false);
   assert.deepEqual(out, { kind: 'finished', sessionId: 's1', text: 'נמצא' });

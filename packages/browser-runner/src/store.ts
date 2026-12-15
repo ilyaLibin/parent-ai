@@ -26,6 +26,8 @@ export interface Task {
   /** Per-task limits; null = the defaults (MAX_TURNS, RUN_TIMEOUT_MS). */
   maxTurns: number | null;
   timeoutMin: number | null;
+  /** Runs in a fresh browser context (no cookies/history of the shared profile), disposed at the end. */
+  isolated: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -34,6 +36,7 @@ export interface TaskOptions {
   silent?: boolean;
   maxTurns?: number;
   timeoutMin?: number;
+  isolated?: boolean;
 }
 
 export type EventType = 'started' | 'notify' | 'question' | 'need_login' | 'result' | 'failed' | 'expired';
@@ -56,14 +59,14 @@ interface TaskRow {
   id: number; chat_id: string; prompt: string; status: TaskStatus; session_id: string | null;
   question: string | null; question_message_id: number | null; pending_input: string | null;
   result: string | null; silent: number | null; max_turns: number | null; timeout_min: number | null;
-  created_at: number; updated_at: number;
+  isolated: number | null; created_at: number; updated_at: number;
 }
 
 function toTask(r: TaskRow): Task {
   return {
     id: r.id, chatId: r.chat_id, prompt: r.prompt, status: r.status, sessionId: r.session_id,
     question: r.question, questionMessageId: r.question_message_id, pendingInput: r.pending_input,
-    result: r.result, silent: !!r.silent, maxTurns: r.max_turns ?? null, timeoutMin: r.timeout_min ?? null,
+    result: r.result, silent: !!r.silent, maxTurns: r.max_turns ?? null, timeoutMin: r.timeout_min ?? null, isolated: !!r.isolated,
     createdAt: r.created_at, updatedAt: r.updated_at,
   };
 }
@@ -95,13 +98,14 @@ export class Store {
     if (!cols.has('silent')) this.db.exec('ALTER TABLE tasks ADD COLUMN silent INTEGER NOT NULL DEFAULT 0');
     if (!cols.has('max_turns')) this.db.exec('ALTER TABLE tasks ADD COLUMN max_turns INTEGER');
     if (!cols.has('timeout_min')) this.db.exec('ALTER TABLE tasks ADD COLUMN timeout_min INTEGER');
+    if (!cols.has('isolated')) this.db.exec('ALTER TABLE tasks ADD COLUMN isolated INTEGER NOT NULL DEFAULT 0');
   }
 
   createTask(chatId: string, prompt: string, opts: TaskOptions = {}): Task {
     const t = this.now();
     const r = this.db
-      .prepare('INSERT INTO tasks (chat_id, prompt, status, silent, max_turns, timeout_min, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(chatId, prompt, 'queued', opts.silent ? 1 : 0, opts.maxTurns ?? null, opts.timeoutMin ?? null, t, t);
+      .prepare('INSERT INTO tasks (chat_id, prompt, status, silent, max_turns, timeout_min, isolated, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(chatId, prompt, 'queued', opts.silent ? 1 : 0, opts.maxTurns ?? null, opts.timeoutMin ?? null, opts.isolated ? 1 : 0, t, t);
     return this.get(Number(r.lastInsertRowid))!;
   }
 

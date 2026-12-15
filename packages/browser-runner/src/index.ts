@@ -9,6 +9,8 @@ import { processSpawner, runClaude } from './claude.ts';
 import { Analyzer } from './analyze.ts';
 import { DevSessions, lineSpawner } from './dev.ts';
 import { ChromeKeeper } from './chrome.ts';
+import { Cdp } from './cdp.ts';
+import { withContextCleanup } from './contexts.ts';
 import { LiveBrowser } from './live.ts';
 import { createServer } from './server.ts';
 import { attachViewer, viewerHttp } from './viewer.ts';
@@ -36,8 +38,14 @@ scheduler = new Scheduler(store, async (task, input) => {
   await keeper.ensure();
   // cancelled while Chrome was starting: don't spawn claude for it
   if (store.get(task.id)?.status !== 'running') return { kind: 'error', sessionId: null, reason: 'cancelled', auth: false };
-  console.log(`[runner] task ${task.id} ${input.resume ? 'resumes' : 'starts'}`);
-  return runClaude(spawner, { ...input, taskId: task.id, workspace: cfg.agentHome, localUrl, oauthToken: cfg.oauthToken });
+  console.log(`[runner] task ${task.id} ${input.resume ? 'resumes' : 'starts'}${input.isolated ? ' (isolated browser context)' : ''}`);
+  const go = () => runClaude(spawner, { ...input, taskId: task.id, workspace: cfg.agentHome, localUrl, oauthToken: cfg.oauthToken });
+  if (!input.isolated) return go();
+  // Playwright MCP (--isolated) closes its context itself; this disposes whatever it left behind.
+  return withContextCleanup(async () => {
+    const v = await keeper.endpoint();
+    return v ? Cdp.connect(v.webSocketDebuggerUrl) : null;
+  }, go);
 });
 
 const analyzer = new Analyzer(processSpawner(), cfg.oauthToken);
