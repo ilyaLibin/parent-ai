@@ -65,14 +65,21 @@ export function devSystemPrompt(cfg: DevConfig, branch: string): string {
     'You are running unattended on the owner\'s Mac mini, started remotely (the owner is probably driving',
     'and reads your replies later, on the phone). You cannot ask questions mid-task — nothing can answer',
     'until your turn ends. If you need a decision, finish what you can and end your turn with the question.',
-    `You work in your own git worktree on the branch ${branch} (based on origin/main).`,
+    `You work in your own git worktree (.claude/worktrees/${branch.replace('/', '-')}) on the branch ${branch}, branched from origin/main.`,
+    'Other sessions may run at the same time in their own worktrees. Shared and LIVE: the SQLite DB, the agent Chrome',
+    '(CDP 127.0.0.1:9333) and the Docker services (api :3033, dashboard :3000, mcp :3034, runner :3060).',
+    'Never start a dev server on those fixed ports; use a random free port (scripts/sandbox-api.sh picks one).',
     'Commit your work on this branch with clear messages and push the branch (git push -u origin HEAD).',
     'Never push to main, merge, force-push, or deploy (deploy.sh, docker compose, launchctl) unless the',
     'owner explicitly asked for it in this session.',
     cfg.dataDir
       ? `The live production data is in ${cfg.dataDir} (SQLite: messages.db, WAL mode; the running services use it). ` +
-        'Read it freely with sqlite3. Change it only when the owner asked for that change, and back up the rows ' +
-        'you change first (e.g. a SELECT saved to a file in your worktree). The api is at http://localhost:3033.'
+        'NEVER open the live DB with sqlite3 (or any SQLite client) from the host: WAL over the Docker VM file share ' +
+        'has already lost an api write. Use the api (http://localhost:3033), or query inside the api container ' +
+        '(docker exec parent-ai-api-1 node, require(\'/app/packages/shared/node_modules/better-sqlite3\'), {readonly:true}). ' +
+        'Write to the live DB only when the task explicitly allows it, and back up the rows you change first ' +
+        '(save them to a file in your worktree). For experiments use a private copy instead: ' +
+        'scripts/sandbox-db.sh, then scripts/sandbox-api.sh (see CLAUDE.md, "Dev sessions").'
       : 'The live database is not available in this session.',
     'Your final message is what the owner reads: short, plain text, lead with the outcome — what you did,',
     'the branch and commits, test results, and anything waiting for their decision. Reply in the language',

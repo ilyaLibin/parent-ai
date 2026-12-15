@@ -292,6 +292,8 @@ Markdown documents stored in the `knowledge` DB table. Seeded from `packages/sha
 | TELEGRAM_CHAT_ID | Yes | Your personal Telegram chat ID |
 | DB_PATH | No | SQLite path (default: ./data/messages.db) |
 | API_PORT | No | Server port (default: 3033) |
+| API_HOST | No | Interface the api binds to (default: all; the sandbox uses 127.0.0.1) |
+| SANDBOX | No | `1` = a dev session's private api: background jobs off (set by `scripts/sandbox-api.sh`) |
 | API_URL | No | API base URL for telegram/cron/dashboard (default: http://localhost:3033) |
 | TTS_URL | No | TTS service URL (default: http://localhost:5050) |
 | TTS_API_TOKEN | No | TTS service auth token |
@@ -348,6 +350,13 @@ MAC_MINI_HOST=user@your-server ./deploy.sh api
 - **Kokoro** — Local TTS engine (Python), for sending voice replies
 - **googleapis** — Google Calendar + Google Tasks (shared OAuth client/token, configured in Settings)
 - **cronstrue** + **cron-parser** — Human-readable cron descriptions + scheduling
+
+## Dev sessions (Claude Code started via MCP)
+
+- Each session works in its own git worktree, `.claude/worktrees/mcp-session-<n>`, on branch `mcp/session-<n>`, branched from `origin/main` (`packages/browser-runner/src/dev.ts`, up to `DEV_PARALLEL` = 4 at once). It commits and pushes its branch only: no merge, deploy or restart unless the owner asked in that session.
+- **Shared and live**, not per worktree: the SQLite DB (`~/parent-ai/data/messages.db`), the agent Chrome (CDP `127.0.0.1:9333`) and the Docker services (api 3033, dashboard 3000, mcp 3034, tts 5050, fetcher 5070; runner 3060 on the host). Dev servers must never use these fixed ports. Pick a random free port.
+- **Live DB rule**: never open the live DB with `sqlite3` (or any SQLite client) from the host. On 2026-12-15 a host `sqlite3` lost a fresh api write, because WAL locking and the `-shm` mmap don't work across the Docker VM file share. Use the api, or query inside the container: `docker exec -i parent-ai-api-1 node -` with `require('/app/packages/shared/node_modules/better-sqlite3')` and `{ readonly: true }`. Write to the live DB only when the task explicitly allows it, and back up the rows first.
+- **Private sandbox (opt-in)**: `scripts/sandbox-db.sh` takes an online snapshot inside the api container (SQLite backup API, readonly) into `.sandbox/messages.db` (gitignored, mode 600). It scrubs the copy: every integration and token deleted except the Gemini key (`--no-gemini` drops that too), all cron tasks disabled. `--empty` gives a fresh schema instead. `scripts/sandbox-api.sh` runs the worktree's api on that copy: `DB_PATH` set, a random free port on 127.0.0.1 (written to `.sandbox/api.port`), `SANDBOX=1` (no fridge warm-up, Harel keep-alive or hunt watcher), and no Telegram, browser runner or fetcher. Media files (recipes, fridge audio, Harel) aren't copied. It needs `npm install` with Node 20 (`PATH=~/.nvm/versions/node/v20.20.0/bin:$PATH`): better-sqlite3 has no prebuilt binary for the host's Homebrew Node 25, and the script picks Node 20 itself.
 
 ## Important Notes
 

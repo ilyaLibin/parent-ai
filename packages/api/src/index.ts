@@ -11,9 +11,15 @@ async function main() {
 
   const PORT = process.env.API_PORT ? parseInt(process.env.API_PORT, 10) : 3033;
 
-  serve({ fetch: app.fetch, port: PORT }, () => {
+  serve({ fetch: app.fetch, port: PORT, ...(process.env.API_HOST ? { hostname: process.env.API_HOST } : {}) }, () => {
     console.log(`API server running on http://localhost:${PORT}`);
   });
+
+  // A dev session's private api (scripts/sandbox-api.sh): no background jobs that reach the outside world.
+  if (process.env.SANDBOX === '1') {
+    console.log('SANDBOX=1: fridge warm-up, Harel keep-alive and the hunt watcher are off');
+    return;
+  }
 
   // Fridge speaker: find the shopping list id in the background, so the first turn doesn't wait for it.
   const { warmFridge } = await import('./services/fridge.service.js');
