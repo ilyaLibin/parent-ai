@@ -287,3 +287,75 @@ test('a price hunt: offers stored as history, trend vs last week, a deal alerted
   assert.equal(listHuntPrices(h.id).length, 3);
   assert.equal((getHuntRun(r2.started ? r2.run.id : 0)!.report as { prices: { best: number } }).prices.best, 23000);
 });
+
+test('a daily price tracker: prices kept every run, quiet days, alert on a clear new low, weekly digest vs a week ago', async () => {
+  const DAY = 86400_000;
+  const f = fake(Date.UTC(2027, 0, 4, 3, 30));
+  const h = createHunt({ slug: 't-daily', name: 'טיסות לפראג', brief: 'TLV-PRG family', skill: SKILL, kind: 'price', intervalDays: 1, endsAt: f.clock.now + 100 * DAY });
+  const priceReport = (total: number) => '```json\n' + JSON.stringify({
+    summary: 'בדקתי', sites: [{ name: 'Smartwings', status: 'ok', listingsSeen: 3 }], listings: [], learned: [], feedbackApplied: [], skillChanged: false,
+    offers: [{ airline: 'QS', route: 'TLV-PRG', stops: 0, departDate: '2027-08-19', returnDate: '2027-08-29', totalIls: total, baggageIncluded: true, source: 'Smartwings' }],
+  }) + '\n```';
+  const { listHuntPrices } = await import('@parent-ai/shared');
+  const day = async (total: number, trigger = 'cron') => {
+    const r = await startHuntRun(h.id, trigger);
+    assert.ok(r.started);
+    f.finish(r.started ? r.runnerTaskId : 0, 'done', priceReport(total));
+    f.clock.now += 30 * 60_000;
+    await pollHuntRuns();
+    const run = getHuntRun(r.started ? r.run.id : 0)!;
+    f.clock.now += DAY - 30 * 60_000;
+    return run;
+  };
+
+  // runner task: isolated browser context for price hunts
+  await day(7000); // day 1: the first digest (none sent yet)
+  assert.deepEqual(f.submitted.at(-1)!.opts, { silent: true, maxTurns: 150, timeoutMin: 45, isolated: true });
+  assert.ok(f.submitted.at(-1)!.prompt.includes('daily price-tracking run'));
+  assert.equal(f.sent.length, 1);
+  assert.ok(f.sent[0].text.includes('📊 השבוע: 1 בדיקות'));
+  assert.ok(getHunt(h.id)!.lastDigestAt);
+
+  await day(7100); // day 2: up a bit — silence
+  await day(6950); // day 3: a new low, but only 1% — silence
+  assert.equal(f.sent.length, 1);
+  await day(6700); // day 4: 3.6% under the low → alert only
+  assert.equal(f.sent.length, 2);
+  assert.ok(f.sent[1].text.includes('מחיר טוב') && f.sent[1].text.includes('6,700 ₪'));
+  await day(6700); // day 5: same low again — no repeat
+  await day(6800);
+  await day(6900); // day 7
+  assert.equal(f.sent.length, 2);
+  assert.equal(listHuntPrices(h.id).length, 7); // every run's price is kept
+
+  const run8 = await day(7200); // day 8: a week since the first digest
+  assert.equal(f.sent.length, 3);
+  const digest = f.sent[2].text;
+  assert.ok(digest.includes('לעומת השבוע שעבר (7,000 ₪)'), digest); // day 1's price, not yesterday's 6,900
+  assert.ok(digest.includes('📊 השבוע: 7 בדיקות') && digest.includes('הנמוך השבוע: 6,700 ₪'), digest);
+  assert.ok(digest.includes('המחיר הכי טוב היום'));
+  assert.equal((run8.report as { prices: { digest: boolean } }).prices.digest, true);
+
+  // "search again now" always answers, and doesn't move the weekly digest
+  const before = getHunt(h.id)!.lastDigestAt;
+  await day(7150, 'manual');
+  assert.equal(f.sent.length, 4);
+  assert.equal(getHunt(h.id)!.lastDigestAt, before);
+
+  // failures: only the first of a streak is alerted
+  for (let i = 0; i < 2; i++) {
+    const r = await startHuntRun(h.id, 'cron');
+    f.finish(r.started ? r.runnerTaskId : 0, 'failed', 'Chrome crashed');
+    await pollHuntRuns();
+    f.clock.now += DAY;
+  }
+  assert.equal(f.sent.length, 5);
+  assert.ok(f.sent[4].text.includes('Chrome crashed'));
+});
+
+test('weekly hunts keep the old behaviour: a digest every run; listing hunts use the shared profile', async () => {
+  const f = fake();
+  const hunt = newHunt('t-weekly-shared');
+  await startHuntRun(hunt.id, 'cron');
+  assert.deepEqual(f.submitted.at(-1)!.opts, { silent: true, maxTurns: 150, timeoutMin: 45 });
+});

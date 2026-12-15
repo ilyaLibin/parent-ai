@@ -81,6 +81,12 @@ if (!(db.pragma('table_info(hunts)') as { name: string }[]).some((c) => c.name =
   db.exec("ALTER TABLE hunts ADD COLUMN kind TEXT NOT NULL DEFAULT 'listings'");
 }
 
+// Migrate: hunts.last_digest_at — when the last scheduled digest went to Telegram. Hunts that run
+// more often than weekly (daily price trackers) send their digest only once a week.
+if (!(db.pragma('table_info(hunts)') as { name: string }[]).some((c) => c.name === 'last_digest_at')) {
+  db.exec('ALTER TABLE hunts ADD COLUMN last_digest_at INTEGER');
+}
+
 // Price history of 'price' hunts: every comparable offer each run found.
 db.exec(`
   CREATE TABLE IF NOT EXISTS hunt_prices (
@@ -126,6 +132,8 @@ export interface Hunt {
   cronJobId: number | null;
   intervalDays: number;
   endsAt: number | null;
+  /** When the last scheduled digest was sent (only hunts running more often than weekly use it). */
+  lastDigestAt: number | null;
   skillVersion: number;
   createdAt: number;
   updatedAt: number;
@@ -180,7 +188,7 @@ export interface HuntFeedback {
 
 interface HuntRow {
   id: number; slug: string; name: string; brief: string; status: HuntStatus; kind: string | null; cron_job_id: number | null;
-  interval_days: number; ends_at: number | null; created_at: number; updated_at: number; skill_version: number | null;
+  interval_days: number; ends_at: number | null; last_digest_at: number | null; created_at: number; updated_at: number; skill_version: number | null;
 }
 
 const HUNT_SELECT = `SELECT h.*, (SELECT MAX(version) FROM hunt_skill_versions v WHERE v.hunt_id = h.id) AS skill_version FROM hunts h`;
@@ -188,7 +196,7 @@ const HUNT_SELECT = `SELECT h.*, (SELECT MAX(version) FROM hunt_skill_versions v
 function toHunt(r: HuntRow): Hunt {
   return {
     id: r.id, slug: r.slug, name: r.name, brief: r.brief, status: r.status, kind: r.kind === 'price' ? 'price' : 'listings', cronJobId: r.cron_job_id,
-    intervalDays: r.interval_days, endsAt: r.ends_at, skillVersion: r.skill_version ?? 0,
+    intervalDays: r.interval_days, endsAt: r.ends_at, lastDigestAt: r.last_digest_at ?? null, skillVersion: r.skill_version ?? 0,
     createdAt: r.created_at, updatedAt: r.updated_at,
   };
 }
@@ -231,8 +239,8 @@ export function listHunts(): Hunt[] {
   return (db.prepare(`${HUNT_SELECT} ORDER BY h.id`).all() as HuntRow[]).map(toHunt);
 }
 
-export function updateHunt(id: number, patch: Partial<{ name: string; brief: string; status: HuntStatus; cronJobId: number | null; intervalDays: number; endsAt: number | null }>): Hunt | undefined {
-  const cols: Record<string, string> = { name: 'name', brief: 'brief', status: 'status', cronJobId: 'cron_job_id', intervalDays: 'interval_days', endsAt: 'ends_at' };
+export function updateHunt(id: number, patch: Partial<{ name: string; brief: string; status: HuntStatus; cronJobId: number | null; intervalDays: number; endsAt: number | null; lastDigestAt: number | null }>): Hunt | undefined {
+  const cols: Record<string, string> = { name: 'name', brief: 'brief', status: 'status', cronJobId: 'cron_job_id', intervalDays: 'interval_days', endsAt: 'ends_at', lastDigestAt: 'last_digest_at' };
   const sets: string[] = [];
   const vals: unknown[] = [];
   for (const [k, col] of Object.entries(cols)) {

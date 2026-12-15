@@ -157,10 +157,11 @@ ${REPORT_SHAPE}`;
 
 function buildPricePrompt(p: Parameters<typeof buildHuntPrompt>[0]): string {
   const now = p.now ?? Date.now();
+  const daily = p.hunt.intervalDays < 7;
   const feedback = p.feedback.length ? p.feedback.map((f) => `- [#${f.id}] ${f.text}`).join('\n') : '(none)';
   return `# Scheduled price check: ${p.hunt.name} — run #${p.runNumber}, ${fmtDate(now)}
 
-This is an unattended weekly price-tracking run. Nobody is watching; the owner reads a digest in Telegram later.
+This is an unattended ${daily ? 'daily' : 'weekly'} price-tracking run. Nobody is watching; the owner reads ${daily ? 'a weekly digest in Telegram (and an alert when the price clearly drops to a new low)' : 'a digest in Telegram later'}.
 These instructions override the "Finishing", "Talking to the owner" and "about 3 sites" rules of your CLAUDE.md:
 check every source the skill ranks as useful.
 
@@ -181,7 +182,11 @@ Apply each one to the skill and search accordingly; merge them into the right se
 ${priceHistoryLines(p.priceHistory ?? [])}
 
 ## How to work
-- Follow the skill: its best sources first, with its saved search URLs, date windows and settings.
+- Follow the skill: its best sources first, with its saved search URLs, date windows and settings.${daily ? `
+- This runs every day: keep it focused — the skill's top sources and the cheapest date windows found so far,
+  plus one or two other windows. A full sweep of every source and window once a week is enough.` : ''}
+- You browse in a fresh private browser context (no cookies, history or logins), closed after the run.
+  Close the tabs you opened when you are done anyway.
 - Budget: about ${HUNT_MAX_TURNS} steps and ${HUNT_TIMEOUT_MIN} minutes. Read a results page in one go (one snapshot or one
   browser_evaluate script). Sample several date windows across the season rather than one date.
 - SEARCH ONLY. Never book, never enter passenger names, contact details or payment, never log in. If a site
@@ -197,7 +202,7 @@ ${priceHistoryLines(p.priceHistory ?? [])}
   bookable and when schedules are expected to open in "availability", and track the nearest comparable
   dates only if the brief allows it.
 - "deal": true only when an offer is clearly below the history above, with "dealReason".
-- Update the skill — it is what you will know next week: which sources give complete family prices with
+- Update the skill — it is what you will know next run: which sources give complete family prices with
   baggage, exact search URLs and settings, which airlines fly the route direct / with one stop and on
   which days, when schedules open, typical price ranges. Markdown, under ~6000 characters.
 

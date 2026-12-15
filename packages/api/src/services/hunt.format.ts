@@ -140,8 +140,11 @@ export function formatPriceDigest(p: {
   if (report.summary) out.push(report.summary);
 
   out.push('');
+  if (prices.week) {
+    out.push(`📊 השבוע: ${prices.week.runs} בדיקות${prices.week.low !== null ? ` · הנמוך השבוע: ${ils(prices.week.low)}` : ''}`);
+  }
   if (prices.best) {
-    out.push(`💰 המחיר הכי טוב השבוע (משפחה, כולל מזוודות): ${ils(prices.best.total)}`);
+    out.push(`💰 המחיר הכי טוב ${prices.week ? 'היום' : 'השבוע'} (משפחה, כולל מזוודות): ${ils(prices.best.total)}`);
     out.push(`   ${offerLine(prices.best)}`);
     if (prices.best.url) out.push(`   ${prices.best.url}`);
     if (prices.vsLastWeek) out.push(trendText(prices.vsLastWeek, 'השבוע שעבר'));
@@ -151,7 +154,7 @@ export function formatPriceDigest(p: {
     if (prices.deal) out.push(`🔥 מציאה: ${prices.deal.reason} — נשלחה גם בהודעה נפרדת.`);
     else if (prices.previousLow !== null) out.push('אין מציאה השבוע.');
   } else {
-    out.push('💰 לא נמצא השבוע מחיר שאפשר להשוות (משפחה מלאה כולל מזוודות).');
+    out.push(`💰 לא נמצא ${prices.week ? 'היום' : 'השבוע'} מחיר שאפשר להשוות (משפחה מלאה כולל מזוודות).`);
   }
   if (report.availability) out.push('', `📅 זמינות: ${report.availability}`);
 
