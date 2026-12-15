@@ -145,7 +145,7 @@ export function registerClaudeSessionTools(server: McpServer): void {
         'worktree and branch (mcp/session-N) off origin/main, with read access to the live data folder (SQLite DB) ' +
         'and the api. It runs unattended in auto permission mode, commits and pushes its branch, and does not merge ' +
         'or deploy unless the task says so. Returns at once; follow it with list_claude_sessions / get_claude_session ' +
-        'and answer it with message_claude_session. Up to 2 run at the same time; more wait in a queue.',
+        'and answer it with message_claude_session. Up to 4 run at the same time (runner.env DEV_PARALLEL); more wait in a queue.',
       inputSchema: {
         task: z.string().min(1).describe('What to do, in any language. Say explicitly if it may change the live DB or deploy.'),
         title: z.string().max(80).optional().describe('Short name for the list'),

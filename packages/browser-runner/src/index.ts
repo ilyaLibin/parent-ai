@@ -49,7 +49,7 @@ scheduler = new Scheduler(store, async (task, input) => {
 });
 
 const analyzer = new Analyzer(processSpawner(), cfg.oauthToken);
-const dev = new DevSessions(join(cfg.stateHome, 'dev.db'), { repo: cfg.devRepo, dataDir: cfg.devDataDir, oauthToken: cfg.oauthToken }, lineSpawner);
+const dev = new DevSessions(join(cfg.stateHome, 'dev.db'), { repo: cfg.devRepo, dataDir: cfg.devDataDir, oauthToken: cfg.oauthToken, parallel: cfg.devParallel }, lineSpawner);
 dev.kick(); // sessions queued before a restart
 
 const server = createServer({

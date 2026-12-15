@@ -16,3 +16,4 @@ fetcher_state/
 venv/
 __pycache__/
 packages/browser-runner/agent/OWNER.md
+.sandbox/

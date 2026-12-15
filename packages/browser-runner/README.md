@@ -48,6 +48,7 @@ at `/browser/`, and exposes an API for the bot and api containers. See
 
 - `DEV_REPO` — the repo Claude Code sessions from the MCP server branch from (default `~/Dev/parent-ai`; needs an `origin` it can push to).
 - `DEV_DATA_DIR` — the live data folder those sessions may use (default `~/parent-ai/data`; `off` to keep them out).
+- `DEV_PARALLEL` — how many of those sessions run at once (default 4, 1–16; the rest queue).
 
 ## Checks
 
