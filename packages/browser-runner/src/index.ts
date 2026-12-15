@@ -61,6 +61,7 @@ janitor.start();
 const analyzer = new Analyzer(processSpawner(), cfg.oauthToken);
 const dev = new DevSessions(join(cfg.stateHome, 'dev.db'), { repo: cfg.devRepo, dataDir: cfg.devDataDir, oauthToken: cfg.oauthToken, parallel: cfg.devParallel }, lineSpawner);
 dev.kick(); // sessions queued before a restart
+console.log(`[runner] dev sessions: up to ${cfg.devParallel} at once`);
 
 const server = createServer({
   store, scheduler, token: cfg.token, viewerBase: cfg.viewerBase, analyzer, dev,
