@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -27,13 +28,28 @@ export type Spawner = (
   timeoutMs: number,
 ) => Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>;
 
-export function claudeArgs(opts: { prompt: string; resume?: string; sessionId?: string; maxTurns?: number; isolated?: boolean }): string[] {
+/** Placeholder in agent/.mcp.json (and .mcp.isolated.json) for the runner's token-protected CDP endpoint. */
+export const CDP_PLACEHOLDER = '${BROWSER_CDP_ENDPOINT}';
+
+/**
+ * The workspace's .mcp.json with the CDP endpoint filled in, as an inline JSON string for
+ * --mcp-config. The endpoint carries a secret token, so it is never written to a file.
+ */
+export function mcpConfig(template: string, cdpEndpoint: string): string {
+  const cfg = JSON.parse(template);
+  for (const server of Object.values(cfg.mcpServers ?? {}) as { args?: string[] }[]) {
+    if (Array.isArray(server.args)) server.args = server.args.map((a) => (a === CDP_PLACEHOLDER ? cdpEndpoint : a));
+  }
+  return JSON.stringify(cfg);
+}
+
+export function claudeArgs(opts: { prompt: string; resume?: string; sessionId?: string; maxTurns?: number; isolated?: boolean; mcpConfig?: string }): string[] {
   const helperRules = HELPERS.flatMap((h) => [`Bash(bin/${h}:*)`, `Bash(./bin/${h}:*)`]);
   return [
     '-p', opts.prompt,
     '--output-format', 'json',
     '--max-turns', String(opts.maxTurns ?? MAX_TURNS),
-    '--mcp-config', opts.isolated ? ISOLATED_MCP_CONFIG : MCP_CONFIG,
+    '--mcp-config', opts.mcpConfig ?? (opts.isolated ? ISOLATED_MCP_CONFIG : MCP_CONFIG),
     '--strict-mcp-config',
     // Built-in tools: only Bash, and only the helper commands are allowed — no Read/Glob/Grep/Task.
     '--tools', 'Bash',
@@ -76,7 +92,7 @@ export function parseOutcome(code: number | null, stdout: string, stderr: string
 
 export async function runClaude(
   spawner: Spawner,
-  opts: { prompt: string; resume?: string; sessionId?: string; maxTurns?: number; isolated?: boolean; timeoutMs?: number; taskId: number; secret: string; workspace: string; localUrl: string; oauthToken: string },
+  opts: { prompt: string; resume?: string; sessionId?: string; maxTurns?: number; isolated?: boolean; timeoutMs?: number; taskId: number; secret: string; workspace: string; localUrl: string; oauthToken: string; cdpEndpoint?: string },
 ): Promise<RunOutcome> {
   const env: Record<string, string> = {
     CLAUDE_CODE_OAUTH_TOKEN: opts.oauthToken,
@@ -87,7 +103,9 @@ export async function runClaude(
     HOME: homedir(),
   };
   const timeoutMs = opts.timeoutMs ?? RUN_TIMEOUT_MS;
-  const r = await spawner(claudeArgs(opts), env, opts.workspace, timeoutMs);
+  const template = join(opts.workspace, opts.isolated ? ISOLATED_MCP_CONFIG : MCP_CONFIG);
+  const mcp = opts.cdpEndpoint ? mcpConfig(readFileSync(template, 'utf8'), opts.cdpEndpoint) : undefined;
+  const r = await spawner(claudeArgs({ ...opts, mcpConfig: mcp }), env, opts.workspace, timeoutMs);
   return parseOutcome(r.code, r.stdout, r.stderr, r.timedOut, timeoutMs);
 }
 

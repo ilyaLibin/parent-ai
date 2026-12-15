@@ -91,3 +91,33 @@ test('claudeArgs uses the given turn limit', () => {
   const b = claudeArgs({ prompt: 'p' });
   assert.equal(b[b.indexOf('--max-turns') + 1], '100');
 });
+
+test('mcpConfig fills the CDP endpoint in, inline (never in a file)', async () => {
+  const { mcpConfig, claudeArgs } = await import('./claude.ts');
+  const { readFileSync } = await import('node:fs');
+  const tpl = readFileSync(new URL('../agent/.mcp.json', import.meta.url), 'utf8');
+  const out = mcpConfig(tpl, 'ws://127.0.0.1:5555/TOKEN/devtools/browser');
+  const args = JSON.parse(out).mcpServers.playwright.args as string[];
+  assert.equal(args[args.indexOf('--cdp-endpoint') + 1], 'ws://127.0.0.1:5555/TOKEN/devtools/browser');
+  const cli = claudeArgs({ prompt: 'p', mcpConfig: out });
+  assert.equal(cli[cli.indexOf('--mcp-config') + 1], out);
+  assert.ok(cli.includes('--strict-mcp-config'));
+});
+
+test('runClaude: an isolated run gets the isolated template with the tokened endpoint filled in', async () => {
+  const { runClaude } = await import('./claude.ts');
+  const { fileURLToPath } = await import('node:url');
+  const workspace = fileURLToPath(new URL('../agent/', import.meta.url));
+  const seen: string[][] = [];
+  const spawner = async (args: string[]) => {
+    seen.push(args);
+    return { code: 0, stdout: '{"type":"result","is_error":false,"result":"ok","session_id":"s"}', stderr: '', timedOut: false };
+  };
+  const base = { prompt: 'p', taskId: 1, secret: 's', workspace, localUrl: 'http://x', oauthToken: 't', cdpEndpoint: 'ws://127.0.0.1:1/TOK/devtools/browser' };
+  await runClaude(spawner, { ...base, isolated: true });
+  await runClaude(spawner, base);
+  const args = (a: string[]) => JSON.parse(a[a.indexOf('--mcp-config') + 1]).mcpServers.playwright.args as string[];
+  assert.ok(args(seen[0]).includes('--isolated'));
+  assert.ok(!args(seen[1]).includes('--isolated'));
+  for (const a of seen) assert.equal(args(a)[args(a).indexOf('--cdp-endpoint') + 1], base.cdpEndpoint);
+});

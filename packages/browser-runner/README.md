@@ -9,7 +9,7 @@ at `/browser/`, and exposes an API for the bot and api containers. See
 - Claude's workspace (its working directory): `~/browser-agent` — `CLAUDE.md`, `.mcp.json`, `bin/`, `downloads/` only
 - Runner state, never visible to Claude (it has no Read tool, and the files live outside its folder):
   `~/.browser-runner` — `runner.env`, `runner.db`, `runner.log`, `chrome-profile/`
-- Ports: API + viewer `127.0.0.1:3060`; Chrome DevTools `127.0.0.1:9333` (only the agent profile is used)
+- Ports: API + viewer `127.0.0.1:3060`; Chrome DevTools: no TCP port (`--remote-debugging-pipe`); clients go through the runner's token-protected proxy on `127.0.0.1:<random port>` (see `src/cdp-proxy.ts`)
 - Needs Node ≥ 23.6 (`/opt/homebrew/bin/node`), Google Chrome, Claude Code at `~/.local/bin/claude`.
 - Deploy: `MAC_MINI_HOST=ilyalibin@brain.local ./deploy.sh browser-runner` (not part of `all`).
 

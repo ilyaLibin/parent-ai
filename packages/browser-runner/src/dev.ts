@@ -67,7 +67,7 @@ export function devSystemPrompt(cfg: DevConfig, branch: string): string {
     'until your turn ends. If you need a decision, finish what you can and end your turn with the question.',
     `You work in your own git worktree (.claude/worktrees/${branch.replace('/', '-')}) on the branch ${branch}, branched from origin/main.`,
     'Other sessions may run at the same time in their own worktrees. Shared and LIVE: the SQLite DB, the agent Chrome',
-    '(CDP 127.0.0.1:9333) and the Docker services (api :3033, dashboard :3000, mcp :3034, runner :3060).',
+    '(reached only through the runner CDP proxy) and the Docker services (api :3033, dashboard :3000, mcp :3034, runner :3060).',
     'Never start a dev server on those fixed ports; use a random free port (scripts/sandbox-api.sh picks one).',
     'Commit your work on this branch with clear messages and push the branch (git push -u origin HEAD).',
     'Never push to main, merge, force-push, or deploy (deploy.sh, docker compose, launchctl) unless the',

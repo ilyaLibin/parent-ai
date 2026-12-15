@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { toCdp } from './viewer-input.ts';
-import { chromeArgs, ownsEndpoint } from './chrome.ts';
+import { chromeArgs, profileChromePids } from './chrome.ts';
 
 test('toCdp tap scales', () => {
   const calls = toCdp({ t: 'tap', x: 10, y: 20 }, 2);
@@ -68,26 +68,32 @@ test('toCdp reload', () => {
   assert.deepEqual(toCdp({ t: 'reload' }, 1), [{ method: 'Page.reload', params: {} }]);
 });
 
-test('chromeArgs binds loopback and uses the agent profile', () => {
-  const a = chromeArgs('/Users/u');
-  assert.ok(a.includes('--remote-debugging-address=127.0.0.1'));
-  assert.ok(a.includes('--remote-debugging-port=9333'));
+test('chromeArgs: DevTools over a pipe only, never a TCP port; the agent profile', () => {
+  const a = chromeArgs('/Users/u/.browser-runner/chrome-profile');
+  assert.ok(a.includes('--remote-debugging-pipe'));
+  assert.ok(!a.some((x) => x.startsWith('--remote-debugging-port') || x.startsWith('--remote-debugging-address')));
   assert.ok(a.includes('--user-data-dir=/Users/u/.browser-runner/chrome-profile')); // outside Claude's workspace
 });
 
-test('ownsEndpoint: only when the listening process uses our profile', () => {
-  const prof = '/Users/u/browser-agent/chrome-profile';
-  assert.equal(ownsEndpoint(null, prof), false);
-  assert.equal(ownsEndpoint('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --restart', prof), false);
-  assert.equal(ownsEndpoint('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=/Users/u/browser-agent/chrome-profile-old --remote-debugging-port=9333', prof), false);
-  assert.equal(ownsEndpoint(`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=${prof} --remote-debugging-port=9333`, prof), true);
+test('profileChromePids: only main Chrome processes on exactly our profile', () => {
+  const bin = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  const prof = '/Users/u/.browser-runner/chrome-profile';
+  const ps = [
+    `  1220 ${bin}`, // the owner's everyday Chrome
+    `74915 ${bin} --user-data-dir=${prof} --remote-debugging-port=9333 about:blank`,
+    `  500 ${bin} --user-data-dir=${prof}-old --remote-debugging-pipe`,
+    `  501 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper --type=renderer --user-data-dir=${prof}`,
+    `  502 ${bin} --remote-debugging-pipe --user-data-dir=${prof}`,
+  ].join('\n');
+  assert.deepEqual(profileChromePids(ps, prof, bin), [74915, 502]);
 });
 
-test('I4: Playwright MCP keeps its default file:// block', async () => {
+test('I4: Playwright MCP keeps its default file:// block and gets the endpoint only from the runner', async () => {
   const { readFileSync } = await import('node:fs');
   const mcp = readFileSync(new URL('../agent/.mcp.json', import.meta.url), 'utf8');
   assert.ok(!mcp.includes('--allow-unrestricted-file-access'));
-  assert.ok(mcp.includes('--cdp-endpoint') && mcp.includes('9333'));
+  assert.ok(mcp.includes('--cdp-endpoint') && mcp.includes('${BROWSER_CDP_ENDPOINT}'));
+  assert.ok(!/127\.0\.0\.1|9333/.test(mcp));
 });
 
 test('I3: the workspace holds no runner state', async () => {

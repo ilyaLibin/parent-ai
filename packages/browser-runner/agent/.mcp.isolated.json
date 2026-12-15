@@ -2,7 +2,7 @@
   "mcpServers": {
     "playwright": {
       "command": "npx",
-      "args": ["-y", "@playwright/mcp@0.0.86", "--cdp-endpoint", "http://127.0.0.1:9333", "--isolated", "--output-dir", "./downloads"]
+      "args": ["-y", "@playwright/mcp@0.0.86", "--cdp-endpoint", "${BROWSER_CDP_ENDPOINT}", "--isolated", "--output-dir", "./downloads"]
     }
   }
 }

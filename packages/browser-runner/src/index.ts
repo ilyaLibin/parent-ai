@@ -12,6 +12,7 @@ import { ChromeKeeper } from './chrome.ts';
 import { Cdp } from './cdp.ts';
 import { withContextCleanup } from './contexts.ts';
 import { LiveBrowser } from './live.ts';
+import { TabJanitor } from './tabs.ts';
 import { createServer } from './server.ts';
 import { attachViewer, viewerHttp } from './viewer.ts';
 
@@ -39,14 +40,23 @@ scheduler = new Scheduler(store, async (task, input) => {
   // cancelled while Chrome was starting: don't spawn claude for it
   if (store.get(task.id)?.status !== 'running') return { kind: 'error', sessionId: null, reason: 'cancelled', auth: false };
   console.log(`[runner] task ${task.id} ${input.resume ? 'resumes' : 'starts'}${input.isolated ? ' (isolated browser context)' : ''}`);
-  const go = () => runClaude(spawner, { ...input, taskId: task.id, workspace: cfg.agentHome, localUrl, oauthToken: cfg.oauthToken });
-  if (!input.isolated) return go();
-  // Playwright MCP (--isolated) closes its context itself; this disposes whatever it left behind.
-  return withContextCleanup(async () => {
-    const v = await keeper.endpoint();
-    return v ? Cdp.connect(v.webSocketDebuggerUrl) : null;
-  }, go);
+  const before = await janitor.beforeRun();
+  try {
+    const go = () => runClaude(spawner, { ...input, taskId: task.id, workspace: cfg.agentHome, localUrl, oauthToken: cfg.oauthToken, cdpEndpoint: keeper.cdpEndpoint() });
+    if (!input.isolated) return await go();
+    // Playwright MCP (--isolated) closes its context itself; this disposes whatever it left behind.
+    return await withContextCleanup(async () => {
+      const v = await keeper.endpoint();
+      return v ? Cdp.connect(v.webSocketDebuggerUrl) : null;
+    }, go);
+  } finally {
+    await janitor.afterRun(task.id, before).catch((e) => console.error('[tabs]', e.message));
+    // after the scheduler has stored the task's new status: silent tasks' tabs close now
+    setTimeout(() => void janitor.sweep().catch((e) => console.error('[tabs]', e.message)), 2000).unref();
+  }
 });
+const janitor = new TabJanitor({ store, browser: keeper, busy: () => scheduler.currentTaskId() !== null, watched: () => live.watching() });
+janitor.start();
 
 const analyzer = new Analyzer(processSpawner(), cfg.oauthToken);
 const dev = new DevSessions(join(cfg.stateHome, 'dev.db'), { repo: cfg.devRepo, dataDir: cfg.devDataDir, oauthToken: cfg.oauthToken, parallel: cfg.devParallel }, lineSpawner);
@@ -56,6 +66,7 @@ const server = createServer({
   store, scheduler, token: cfg.token, viewerBase: cfg.viewerBase, analyzer, dev,
   claudeProjectsDir: join(homedir(), '.claude', 'projects'),
   ownerProfilePath: join(cfg.agentHome, 'OWNER.md'),
+  chromeHealth: () => janitor.health(),
   extra: viewerHttp(fileURLToPath(new URL('../public/', import.meta.url))),
 });
 attachViewer(server, { store, scheduler, live });
@@ -66,3 +77,14 @@ setInterval(() => {
 }, 60_000).unref();
 
 scheduler.kick(); // tasks queued before a restart
+
+// Chrome is our child (DevTools over a pipe): quit it politely when launchd stops the runner.
+let stopping = false;
+for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(sig, () => {
+    if (stopping) return;
+    stopping = true;
+    console.log(`[runner] ${sig}: closing Chrome`);
+    void keeper.stop().catch(() => undefined).finally(() => process.exit(0));
+  });
+}
