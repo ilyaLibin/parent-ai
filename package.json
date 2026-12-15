@@ -22,7 +22,8 @@
     "dev:tts": "cd packages/tts && source venv/bin/activate && python app.py",
     "dev:fetcher": "cd packages/fetcher && source venv/bin/activate && FETCHER_STATE_DIR=../../fetcher_state FETCH_TMP_DIR=../../data/fetch_tmp python app.py",
     "build": "npm run build --workspaces",
-    "cli": "tsx src/cli.ts"
+    "cli": "tsx src/cli.ts",
+    "test:scripts": "node --import tsx --test --test-concurrency=1 scripts/*.test.ts"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",

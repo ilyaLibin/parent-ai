@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DevSessions, devArgs, readStreamLine, isStuck, parseParallel, DEV_PARALLEL, STUCK_AFTER_MS, type LineSpawner, type Git } from './dev.ts';
+import { DevSessions, devArgs, devSystemPrompt, sessionDbFile, worktreeDir, readStreamLine, isStuck, parseParallel, DEV_PARALLEL, STUCK_AFTER_MS, type LineSpawner, type Git } from './dev.ts';
 import { summarizeTranscript, scanSessions } from './sessions-scan.ts';
 
 const until = async (f: () => boolean) => {
@@ -14,13 +14,13 @@ function setup(opts: { parallel?: number; git?: Git } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'dev-'));
   const repo = join(dir, 'repo');
   mkdirSync(join(repo, '.git'), { recursive: true });
-  const runs: { args: string[]; cwd: string; onLine: (l: string) => void; finish: (code: number) => void; killed: boolean }[] = [];
-  const spawner: LineSpawner = (args, _env, cwd, _t, onLine) => {
+  const runs: { args: string[]; env: Record<string, string>; cwd: string; onLine: (l: string) => void; finish: (code: number) => void; killed: boolean }[] = [];
+  const spawner: LineSpawner = (args, env, cwd, _t, onLine) => {
     let finish!: (code: number) => void;
     const done = new Promise<{ code: number | null; stderr: string; timedOut: boolean }>((resolve) => {
       finish = (code) => resolve({ code, stderr: 'boom', timedOut: false });
     });
-    const run = { args, cwd, onLine, finish, killed: false };
+    const run = { args, env, cwd, onLine, finish, killed: false };
     runs.push(run);
     return { done, kill: () => { run.killed = true; finish(143); } };
   };
@@ -188,4 +188,41 @@ test('HTTP: list (with other sessions), start, read, continue only our own', asy
   assert.equal((await call(`/dev-sessions/${started.id}/messages`, { text: 'x' })).status, 409);
   runs[0].finish(0);
   assert.equal((await fetch(`${base}/dev-sessions`)).status, 401);
+});
+
+test('each session gets its own DB: DB_PATH in its worktree, different per session, never the live data dir', async () => {
+  const { dev, runs, repo } = setup({ parallel: 2 });
+  const a = dev.start('task a', 'A');
+  const b = dev.start('task b', 'B');
+  await until(() => runs.length === 2);
+  const wa = dev.get(a.id)!.worktree!;
+  const wb = dev.get(b.id)!.worktree!;
+  assert.equal(wa, worktreeDir({ repo }, `mcp/session-${a.id}`));
+  assert.equal(runs[0].env.DB_PATH, join(wa, '.sandbox', 'messages.db'));
+  assert.equal(runs[1].env.DB_PATH, sessionDbFile(wb));
+  assert.notEqual(runs[0].env.DB_PATH, runs[1].env.DB_PATH);
+  for (const r of runs) assert.ok(!r.env.DB_PATH.startsWith('/data'));
+  // a resumed turn keeps the same DB
+  runs[0].onLine(result('done'));
+  runs[0].finish(0);
+  await until(() => dev.get(a.id)!.status === 'idle');
+  dev.message(a.id, 'more');
+  await until(() => runs.length === 3);
+  assert.equal(runs[2].env.DB_PATH, runs[0].env.DB_PATH);
+});
+
+test('system prompt: own DB by default, seed/snapshot opt-in, live DB only when the task says so', () => {
+  const p = devSystemPrompt({ repo: '/r', dataDir: '/live/data', oauthToken: 't' }, 'mcp/session-7');
+  assert.match(p, /OWN database: DB_PATH is set to \/r\/\.claude\/worktrees\/mcp-session-7\/\.sandbox\/messages\.db/);
+  assert.match(p, /fresh DB with the schema only/);
+  assert.match(p, /--seed/);
+  assert.match(p, /--snapshot/);
+  assert.match(p, /only when the task explicitly says so/);
+  assert.match(p, /never 3033/);
+  // no rule that the DB may only be used through the api service
+  assert.doesNotMatch(p, /Use the api/i);
+  assert.doesNotMatch(p, /Shared and LIVE: the SQLite DB/);
+  const off = devSystemPrompt({ repo: '/r', dataDir: null, oauthToken: 't' }, 'mcp/session-7');
+  assert.match(off, /live database is not available/);
+  assert.match(off, /OWN database/);
 });

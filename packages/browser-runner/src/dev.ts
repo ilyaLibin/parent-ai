@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-// Dev sessions: Claude Code working on the parent-ai repo (code + the live DB), started and
+// Dev sessions: Claude Code working on the parent-ai repo (each with its own DB), started and
 // followed from the MCP server — e.g. from claude.ai on the phone while driving.
 // Each session gets its own git worktree on a new branch off origin/main, runs `claude -p`
 // with stream-json output (so we see what it's doing while it works) in permission mode
@@ -66,25 +66,38 @@ export function devSystemPrompt(cfg: DevConfig, branch: string): string {
     'and reads your replies later, on the phone). You cannot ask questions mid-task — nothing can answer',
     'until your turn ends. If you need a decision, finish what you can and end your turn with the question.',
     `You work in your own git worktree (.claude/worktrees/${branch.replace('/', '-')}) on the branch ${branch}, branched from origin/main.`,
-    'Other sessions may run at the same time in their own worktrees. Shared and LIVE: the SQLite DB, the agent Chrome',
+    'Other sessions may run at the same time in their own worktrees. Shared and LIVE: the agent Chrome',
     '(reached only through the runner CDP proxy) and the Docker services (api :3033, dashboard :3000, mcp :3034, runner :3060).',
     'Never start a dev server on those fixed ports; use a random free port (scripts/sandbox-api.sh picks one).',
     'Commit your work on this branch with clear messages and push the branch (git push -u origin HEAD).',
     'Never push to main, merge, force-push, or deploy (deploy.sh, docker compose, launchctl) unless the',
     'owner explicitly asked for it in this session.',
+    `This session has its OWN database: DB_PATH is set to ${sessionDbFile(worktreeDir(cfg, branch))}. ` +
+      'Default: a fresh DB with the schema only (created on first use, or now with scripts/sandbox-db.sh). ' +
+      'When the work needs data, opt in to a seed: scripts/sandbox-db.sh --seed <file.sql|.ts> (example: scripts/seeds/example.sql) ' +
+      'or a scrubbed copy of the live DB: scripts/sandbox-db.sh --snapshot (online backup made inside the api container). ' +
+      'Run your own api on it with scripts/sandbox-api.sh (random port, never 3033). See CLAUDE.md, "Dev sessions".',
     cfg.dataDir
-      ? `The live production data is in ${cfg.dataDir} (SQLite: messages.db, WAL mode; the running services use it). ` +
-        'NEVER open the live DB with sqlite3 (or any SQLite client) from the host: WAL over the Docker VM file share ' +
-        'has already lost an api write. Use the api (http://localhost:3033), or query inside the api container ' +
-        '(docker exec parent-ai-api-1 node, require(\'/app/packages/shared/node_modules/better-sqlite3\'), {readonly:true}). ' +
-        'Write to the live DB only when the task explicitly allows it, and back up the rows you change first ' +
-        '(save them to a file in your worktree). For experiments use a private copy instead: ' +
-        'scripts/sandbox-db.sh, then scripts/sandbox-api.sh (see CLAUDE.md, "Dev sessions").'
+      ? `The live production data is in ${cfg.dataDir} (messages.db, WAL mode; the running services use it). ` +
+        'Use the live DB only when the task explicitly says so. Then never open it with sqlite3 (or any SQLite client) ' +
+        'from the host — WAL over the Docker VM file share has already lost an api write; open it inside the api container ' +
+        '(docker exec parent-ai-api-1 node, require(\'/app/packages/shared/node_modules/better-sqlite3\')), and back up ' +
+        'the rows you change first (save them to a file in your worktree).'
       : 'The live database is not available in this session.',
     'Your final message is what the owner reads: short, plain text, lead with the outcome — what you did,',
     'the branch and commits, test results, and anything waiting for their decision. Reply in the language',
     'of the task.',
   ].join('\n');
+}
+
+/** Where a session's worktree lives (the runner creates it in prepareWorktree). */
+export function worktreeDir(cfg: Pick<DevConfig, 'repo'>, branch: string): string {
+  return join(cfg.repo, '.claude', 'worktrees', branch.replace('/', '-'));
+}
+
+/** The session's own DB (gitignored .sandbox/ in its worktree), passed to claude as DB_PATH. */
+export function sessionDbFile(worktree: string): string {
+  return join(worktree, '.sandbox', 'messages.db');
 }
 
 export function devArgs(opts: { prompt: string; sessionId: string; resume: boolean; systemPrompt: string; dataDir: string | null }): string[] {
@@ -266,7 +279,7 @@ export class DevSessions {
   private prepareWorktree(s: DevSession): { branch: string; worktree: string } {
     if (s.worktree && existsSync(s.worktree) && s.branch) return { branch: s.branch, worktree: s.worktree };
     const branch = `mcp/session-${s.id}`;
-    const worktree = join(this.cfg.repo, '.claude', 'worktrees', `mcp-session-${s.id}`);
+    const worktree = worktreeDir(this.cfg, branch);
     // Sessions share the repo's .git and may fetch at the same moment (ref lock): one retry, then
     // go on from the origin/main we already have rather than fail the session.
     try {
@@ -299,6 +312,8 @@ export class DevSessions {
       PATH: [join(homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':'),
       HOME: homedir(),
       LANG: 'en_US.UTF-8',
+      // Its own DB: anything the session runs (api, tests, CLI) opens this, never the live one.
+      DB_PATH: sessionDbFile(wt.worktree),
     };
     let result: { text: string; isError: boolean; turns?: number; cost?: number } | undefined;
     const proc = this.spawner(
