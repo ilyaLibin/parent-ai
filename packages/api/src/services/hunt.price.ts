@@ -79,7 +79,7 @@ export function compare(current: number, previous: number | null): Comparison {
   return { trend, previous, delta, pct };
 }
 
-type Priced = Pick<HuntPrice, 'runId' | 'optionKey' | 'total' | 'complete' | 'currency'>;
+type Priced = Pick<HuntPrice, 'runId' | 'optionKey' | 'total' | 'complete' | 'currency'> & Partial<Pick<HuntPrice, 'seenAt'>>;
 
 const comparable = <T extends Pick<HuntPrice, 'complete' | 'currency'>>(p: T) => p.complete && p.currency === 'ILS';
 
@@ -87,9 +87,12 @@ function cheapest<T extends { total: number }>(xs: T[]): T | null {
   return xs.reduce<T | null>((best, x) => (!best || x.total < best.total ? x : best), null);
 }
 
-/** The best of the newest earlier run that had a comparable price (history: earlier runs only). */
-function previousRunBest(history: Priced[]): number | null {
-  const ok = history.filter(comparable);
+/**
+ * The best of the newest earlier run that had a comparable price (history: earlier runs only).
+ * `before`: only runs seen at or before then (daily trackers compare with the run ~a week earlier).
+ */
+function previousRunBest(history: Priced[], before?: number): number | null {
+  const ok = history.filter((p) => comparable(p) && (before === undefined || (p.seenAt ?? Infinity) <= before));
   if (!ok.length) return null;
   const lastRun = Math.max(...ok.map((p) => p.runId));
   return cheapest(ok.filter((p) => p.runId === lastRun))!.total;
@@ -111,27 +114,41 @@ export interface PriceSummary {
   options: OptionLine[];
   incomplete: PriceOfferReport[];
   deal: { offer: PriceOfferReport; reason: string } | null;
+  /** Daily trackers: this week's checks (the earlier ones and this one) and their lowest total. */
+  week?: { runs: number; low: number | null };
 }
 
 /** A deal must be clearly below the running low (5%+). The first run sets the baseline: no deals. */
 export const DEAL_BELOW_LOW = 0.95;
+/** Daily trackers alert on any clear new low (3%+): the low moves with every alert, so it can't repeat. */
+export const DAILY_DEAL_BELOW_LOW = 0.97;
 
-export function summarizePrices(offers: PriceOfferReport[], history: Priced[]): PriceSummary {
+export interface SummaryOptions {
+  /** Compare with the newest run seen at or before this time instead of the previous run. */
+  compareBefore?: number;
+  /** Deal threshold as a fraction of the running low (default DEAL_BELOW_LOW). */
+  dealBelowLow?: number;
+  /** Count this week's checks from here (adds `week`). */
+  weekSince?: number;
+}
+
+export function summarizePrices(offers: PriceOfferReport[], history: Priced[], opts: SummaryOptions = {}): PriceSummary {
   const ok = offers.filter(comparable);
   const best = cheapest(ok);
   const hist = history.filter(comparable);
   const previousLow = cheapest(hist)?.total ?? null;
-  const prevBest = previousRunBest(history);
+  const prevBest = previousRunBest(history, opts.compareBefore);
+  const below = opts.dealBelowLow ?? DEAL_BELOW_LOW;
 
   const byKey = new Map<string, PriceOfferReport>();
   for (const o of ok) if (!byKey.has(o.optionKey) || o.total < byKey.get(o.optionKey)!.total) byKey.set(o.optionKey, o);
   const options = [...byKey.values()].sort((a, b) => a.total - b.total).map((o) => {
     const same = hist.filter((h) => h.optionKey === o.optionKey);
-    return { offer: o, vsLastWeek: compare(o.total, previousRunBest(same)), low: cheapest(same)?.total ?? null };
+    return { offer: o, vsLastWeek: compare(o.total, previousRunBest(same, opts.compareBefore)), low: cheapest(same)?.total ?? null };
   });
 
   let deal: PriceSummary['deal'] = null;
-  if (best && previousLow !== null && best.total <= previousLow * DEAL_BELOW_LOW) {
+  if (best && previousLow !== null && best.total <= previousLow * below) {
     const pct = Math.round((1 - best.total / previousLow) * 100);
     deal = { offer: best, reason: `${pct}% מתחת למחיר הנמוך שנראה עד היום` };
   } else if (best && previousLow !== null && best.deal && best.total <= previousLow) {
@@ -146,5 +163,13 @@ export function summarizePrices(offers: PriceOfferReport[], history: Priced[]): 
     options,
     incomplete: offers.filter((o) => !comparable(o)),
     deal,
+    ...(opts.weekSince !== undefined ? { week: weekStats(history, best, opts.weekSince) } : {}),
   };
+}
+
+function weekStats(history: Priced[], best: PriceOfferReport | null, since: number): { runs: number; low: number | null } {
+  const recent = history.filter((p) => (p.seenAt ?? 0) >= since);
+  const runs = new Set(recent.map((p) => p.runId)).size + 1;
+  const lows = [...recent.filter(comparable).map((p) => p.total), ...(best ? [best.total] : [])];
+  return { runs, low: lows.length ? Math.min(...lows) : null };
 }

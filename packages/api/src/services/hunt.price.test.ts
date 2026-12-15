@@ -44,3 +44,23 @@ test('summarizePrices: trend vs last run and the low; a deal only clearly below 
   assert.equal(summarizePrices(parseOffers([offer({ totalIls: 24500, deal: true })]), hist).deal, null);
   assert.ok(summarizePrices(parseOffers([offer({ totalIls: 23800, deal: true, dealReason: 'מבצע' })]), hist).deal);
 });
+
+test('summarizePrices for daily trackers: vs the run ~a week earlier, a 3% new low is a deal, week stats', () => {
+  const DAY = 86400_000;
+  const now = 100 * DAY;
+  const hist = [
+    { runId: 1, optionKey: 'LY:TLV-BKK', total: 30000, complete: true, currency: 'ILS', seenAt: now - 8 * DAY },
+    { runId: 2, optionKey: 'LY:TLV-BKK', total: 28000, complete: true, currency: 'ILS', seenAt: now - 7 * DAY },
+    { runId: 3, optionKey: 'LY:TLV-BKK', total: 25000, complete: true, currency: 'ILS', seenAt: now - 1 * DAY },
+  ];
+  const opts = { compareBefore: now - 6.5 * DAY, dealBelowLow: 0.97, weekSince: now - 7 * DAY };
+  const s = summarizePrices(parseOffers([offer({ totalIls: 24000 })]), hist, opts);
+  assert.equal(s.vsLastWeek?.previous, 28000); // run 2, a week ago — not yesterday's 25,000
+  assert.equal(s.options[0].vsLastWeek.previous, 28000);
+  assert.ok(s.deal?.reason.includes('4%')); // 24,000 vs the low 25,000
+  assert.deepEqual(s.week, { runs: 3, low: 24000 }); // runs 2 and 3 + this one
+  // 2% under the low is not "clear"; the weekly default needs 5%
+  assert.equal(summarizePrices(parseOffers([offer({ totalIls: 24500 })]), hist, opts).deal, null);
+  assert.equal(summarizePrices(parseOffers([offer({ totalIls: 24000 })]), hist).deal, null);
+  assert.equal(summarizePrices(parseOffers([offer({})]), hist).week, undefined);
+});

@@ -8,7 +8,7 @@ import { browserRunnerConfigured, getBrowserTask, submitBrowserTask, type Browse
 import { sendTelegramTracked } from './telegram.service.js';
 import { buildHuntPrompt, parseHuntReport, withOwnerNotes, HUNT_MAX_TURNS, HUNT_TIMEOUT_MIN, type HuntReport } from './hunt.prompt.js';
 import { formatDigest, formatFailure, formatMatchAlert, formatPriceDigest, formatDealAlert, huntKeyboard, isFoundReply, splitMessage, type Keyboard } from './hunt.format.js';
-import { summarizePrices } from './hunt.price.js';
+import { summarizePrices, DAILY_DEAL_BELOW_LOW } from './hunt.price.js';
 
 // Hunts (see shared hunts.ts): a weekly Claude Code browser run per hunt, started by a
 // legacy cron_jobs row (POST /hunts/:id/run — no Gemini involved). The runner task is
@@ -44,6 +44,27 @@ const RUN_GIVE_UP_MS = 30 * 3600_000;
 /** How late a weekly run may be before it counts as skipped. */
 const SKIP_GRACE_MS = 6 * 3600_000;
 const KNOWN_LISTINGS_IN_PROMPT = 60;
+const WEEK = 7 * DAY;
+/** Daily trackers compare with the newest run at least this old (the one ~7 days earlier, start times drift). */
+const WEEK_COMPARE_MS = 6.5 * DAY;
+/** A weekly digest is due this long after the last one (runs finish at slightly different times). */
+const DIGEST_DUE_MS = WEEK - 12 * 3600_000;
+
+/**
+ * Hunts that run more often than weekly (daily price trackers) stay quiet in Telegram: an alert
+ * only for a clear new low, one digest a week, and a failure only when the previous run didn't fail.
+ */
+export const isFrequent = (hunt: Hunt) => hunt.intervalDays < 7;
+
+/** Price hunts browse in a fresh browser context of their own; listing hunts keep the shared profile (owner logins, e.g. Facebook). */
+const isolatedFor = (hunt: Hunt) => hunt.kind === 'price';
+
+/** For frequent hunts: alert a failure only when it starts a streak (the previous finished run didn't fail). */
+function alertFailure(hunt: Hunt, runId: number): boolean {
+  if (!isFrequent(hunt)) return true;
+  const prev = listHuntRuns(hunt.id, 20).find((r) => r.id !== runId && (r.status === 'done' || r.status === 'failed'));
+  return prev?.status !== 'failed';
+}
 
 function dateHe(ms: number): string {
   return new Date(ms).toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' });
@@ -110,7 +131,7 @@ export async function startHuntRun(huntId: number, trigger: string): Promise<Sta
   const run = createHuntRun({ huntId, trigger, status: 'running', skillVersionIn: skill?.version ?? null, feedbackIds: feedback.map((f) => f.id), now });
   const fail = async (reason: string): Promise<StartResult> => {
     updateHuntRun(run.id, { status: 'failed', error: reason, finishedAt: deps.now() });
-    await sendTracked(hunt, run.id, formatFailure(hunt, run.id, reason, 'failed'), huntKeyboard(hunt.id, { retry: true, ...stopFor(hunt) }));
+    if (trigger === 'manual' || alertFailure(hunt, run.id)) await sendTracked(hunt, run.id, formatFailure(hunt, run.id, reason, 'failed'), huntKeyboard(hunt.id, { retry: true, ...stopFor(hunt) }));
     return { started: false, run: getHuntRun(run.id), reason };
   };
   if (!deps.runnerConfigured()) return fail('סוכן הדפדפן לא מוגדר (BROWSER_RUNNER_URL / BROWSER_RUNNER_TOKEN).');
@@ -126,7 +147,7 @@ export async function startHuntRun(huntId: number, trigger: string): Promise<Sta
     now,
   });
   try {
-    const t = await deps.submit(chatId, prompt, { silent: true, maxTurns: HUNT_MAX_TURNS, timeoutMin: HUNT_TIMEOUT_MIN });
+    const t = await deps.submit(chatId, prompt, { silent: true, maxTurns: HUNT_MAX_TURNS, timeoutMin: HUNT_TIMEOUT_MIN, ...(isolatedFor(hunt) ? { isolated: true } : {}) });
     updateHuntRun(run.id, { runnerTaskId: t.id });
     console.log(`[hunt] ${hunt.slug}: run ${run.id} → runner task ${t.id} (${t.status})`);
     return { started: true, run: getHuntRun(run.id)!, runnerTaskId: t.id };
@@ -151,7 +172,7 @@ export async function completeHuntRun(runId: number, finalText: string): Promise
   } catch (err) {
     updateHuntRun(runId, { status: 'failed', rawText: finalText, error: (err as Error).message, finishedAt: deps.now() });
     const excerpt = finalText.trim().slice(0, 600);
-    await sendTracked(hunt, runId, formatFailure(hunt, runId, `הסוכן סיים בלי דוח תקין.${excerpt ? `\nמה שכתב:\n${excerpt}` : ''}`, 'failed'), huntKeyboard(hunt.id, { retry: true, ...stopFor(hunt) }));
+    if (run.trigger === 'manual' || alertFailure(hunt, runId)) await sendTracked(hunt, runId, formatFailure(hunt, runId, `הסוכן סיים בלי דוח תקין.${excerpt ? `\nמה שכתב:\n${excerpt}` : ''}`, 'failed'), huntKeyboard(hunt.id, { retry: true, ...stopFor(hunt) }));
     return getHuntRun(runId)!;
   }
 
@@ -170,14 +191,26 @@ export async function completeHuntRun(runId: number, finalText: string): Promise
   const feedbackTexts = listHuntFeedback(hunt.id, 200).filter((f) => appliedSet.has(f.id)).reverse().map((f) => f.text);
 
   if (hunt.kind === 'price') {
-    // Compare with the history before this run, then add this run's offers to it.
-    const prices = summarizePrices(report.offers, listHuntPrices(hunt.id, { limit: 5000 }));
-    addHuntPrices(hunt.id, runId, report.offers.map(({ priceText: _p, deal: _d, dealReason: _r, ...o }) => o), deps.now());
-    updateHuntRun(runId, { status: 'done', report: { ...report, prices: { best: prices.best?.total ?? null, vsLastWeek: prices.vsLastWeek, previousLow: prices.previousLow, deal: prices.deal?.reason ?? null } }, rawText: finalText, skillVersionOut: skillOut ?? undefined, finishedAt: deps.now() });
+    // Compare with the history before this run, then add this run's offers to it. Every run's prices
+    // are kept; a daily tracker compares with the run ~a week earlier and digests once a week.
+    const now = deps.now();
+    const frequent = isFrequent(hunt);
+    const prices = summarizePrices(report.offers, listHuntPrices(hunt.id, { limit: 5000 }),
+      frequent ? { compareBefore: now - WEEK_COMPARE_MS, dealBelowLow: DAILY_DEAL_BELOW_LOW, weekSince: now - WEEK } : {});
+    if (prices.week) {
+      prices.week.runs = listHuntRuns(hunt.id, 100).filter((r) => r.id !== runId && r.status === 'done' && r.startedAt >= now - WEEK).length + 1;
+    }
+    // A manual run ("search again now") always answers; a scheduled one of a daily tracker only when the week is up.
+    const digest = !frequent || run.trigger === 'manual' || hunt.lastDigestAt === null || now - hunt.lastDigestAt >= DIGEST_DUE_MS;
+    addHuntPrices(hunt.id, runId, report.offers.map(({ priceText: _p, deal: _d, dealReason: _r, ...o }) => o), now);
+    updateHuntRun(runId, { status: 'done', report: { ...report, prices: { best: prices.best?.total ?? null, vsLastWeek: prices.vsLastWeek, previousLow: prices.previousLow, deal: prices.deal?.reason ?? null, digest } }, rawText: finalText, skillVersionOut: skillOut ?? undefined, finishedAt: now });
     if (prices.deal) await sendTracked(hunt, runId, formatDealAlert(hunt, prices.deal));
-    await sendTracked(hunt, runId, formatPriceDigest({
-      hunt, runId, report, prices, skillIn: run.skillVersionIn, skillOut, appliedFeedback: feedbackTexts, date: dateHe(run.startedAt),
-    }), huntKeyboard(hunt.id, stopFor(hunt)));
+    if (digest) {
+      const sent = await sendTracked(hunt, runId, formatPriceDigest({
+        hunt, runId, report, prices, skillIn: run.skillVersionIn, skillOut, appliedFeedback: feedbackTexts, date: dateHe(run.startedAt),
+      }), huntKeyboard(hunt.id, stopFor(hunt)));
+      if (sent && run.trigger !== 'manual') updateHunt(hunt.id, { lastDigestAt: now });
+    }
     return getHuntRun(runId)!;
   }
 
@@ -200,7 +233,7 @@ export async function completeHuntRun(runId: number, finalText: string): Promise
 async function failRun(run: HuntRun, reason: string): Promise<void> {
   const hunt = getHunt(run.huntId)!;
   updateHuntRun(run.id, { status: 'failed', error: reason, finishedAt: deps.now() });
-  await sendTracked(hunt, run.id, formatFailure(hunt, run.id, reason, 'failed'), huntKeyboard(hunt.id, { retry: true, ...stopFor(hunt) }));
+  if (run.trigger === 'manual' || alertFailure(hunt, run.id)) await sendTracked(hunt, run.id, formatFailure(hunt, run.id, reason, 'failed'), huntKeyboard(hunt.id, { retry: true, ...stopFor(hunt) }));
 }
 
 /** One pass over the running runs: finish the ones whose runner task ended. */

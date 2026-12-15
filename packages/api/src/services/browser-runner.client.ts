@@ -32,7 +32,8 @@ export async function submitBrowserTask(
   chatId: string,
   prompt: string,
   /** silent: the runner posts no started/result/failed events — the caller polls getBrowserTask. */
-  opts: { silent?: boolean; maxTurns?: number; timeoutMin?: number } = {},
+  /** isolated: a fresh browser context (no cookies/history of the shared profile), disposed at the end. */
+  opts: { silent?: boolean; maxTurns?: number; timeoutMin?: number; isolated?: boolean } = {},
 ): Promise<{ id: number; status: string }> {
   const t = (await (await ok(await call('/tasks', { method: 'POST', body: { chatId, prompt, ...opts } }))).json()) as { id: number; status: string };
   return { id: t.id, status: t.status };

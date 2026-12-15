@@ -8,6 +8,13 @@ import { join } from 'node:path';
 export const RUN_TIMEOUT_MS = 20 * 60_000;
 export const MAX_TURNS = 100;
 const HELPERS = ['ask', 'need-login', 'notify'];
+/** The shared agent profile (cookies, logins) — the default. */
+export const MCP_CONFIG = '.mcp.json';
+/**
+ * Same Chrome over CDP, but Playwright MCP opens its own new browser context
+ * (Target.createBrowserContext: no cookies, no history) and closes it when it exits.
+ */
+export const ISOLATED_MCP_CONFIG = '.mcp.isolated.json';
 
 export type RunOutcome =
   | { kind: 'finished'; sessionId: string; text: string }
@@ -20,13 +27,13 @@ export type Spawner = (
   timeoutMs: number,
 ) => Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>;
 
-export function claudeArgs(opts: { prompt: string; resume?: string; sessionId?: string; maxTurns?: number }): string[] {
+export function claudeArgs(opts: { prompt: string; resume?: string; sessionId?: string; maxTurns?: number; isolated?: boolean }): string[] {
   const helperRules = HELPERS.flatMap((h) => [`Bash(bin/${h}:*)`, `Bash(./bin/${h}:*)`]);
   return [
     '-p', opts.prompt,
     '--output-format', 'json',
     '--max-turns', String(opts.maxTurns ?? MAX_TURNS),
-    '--mcp-config', '.mcp.json',
+    '--mcp-config', opts.isolated ? ISOLATED_MCP_CONFIG : MCP_CONFIG,
     '--strict-mcp-config',
     // Built-in tools: only Bash, and only the helper commands are allowed — no Read/Glob/Grep/Task.
     '--tools', 'Bash',
@@ -69,7 +76,7 @@ export function parseOutcome(code: number | null, stdout: string, stderr: string
 
 export async function runClaude(
   spawner: Spawner,
-  opts: { prompt: string; resume?: string; sessionId?: string; maxTurns?: number; timeoutMs?: number; taskId: number; secret: string; workspace: string; localUrl: string; oauthToken: string },
+  opts: { prompt: string; resume?: string; sessionId?: string; maxTurns?: number; isolated?: boolean; timeoutMs?: number; taskId: number; secret: string; workspace: string; localUrl: string; oauthToken: string },
 ): Promise<RunOutcome> {
   const env: Record<string, string> = {
     CLAUDE_CODE_OAUTH_TOKEN: opts.oauthToken,
