@@ -11,6 +11,7 @@ export interface DevSessionView {
   branch: string | null; lastText: string | null; error: string | null; lastActivityAt: number;
   turns: number; costUsd: number; createdAt: number; updatedAt: number;
   lastActivity?: Activity | null; activity?: Activity[];
+  night?: boolean; notBefore?: number | null; startsAt?: number | null; limitHits?: number; lastLimitAt?: number | null;
 }
 export interface OtherSessionView {
   sessionId: string; project: string; cwd: string | null; branch: string | null; updatedAt: number;
@@ -40,6 +41,23 @@ export function ago(ms: number, now = Date.now()): string {
   return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
 }
 
+/** Israel wall time, e.g. "Thu 00:00". */
+export function israelTime(ms: number): string {
+  return new Date(ms).toLocaleString('en-GB', { timeZone: 'Asia/Jerusalem', weekday: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+/** Status of a session, with why a queued one waits (night window / usage limit). */
+export function statusText(s: DevSessionView, now = Date.now()): string {
+  if (s.stuck) return `STUCK — no activity since ${ago(s.lastActivityAt, now)}`;
+  if (s.status === 'queued') {
+    const waitsLimit = !!s.notBefore && s.notBefore > now;
+    const at = s.startsAt && s.startsAt > now + 60_000 ? ` — starts ${israelTime(s.startsAt)} Israel time` : '';
+    if (waitsLimit) return `waiting for the usage limit to reset${s.night ? ' (night session)' : ''}${at}`;
+    if (s.night) return `queued for the night (00:00–04:30)${at}`;
+  }
+  return STATUS[s.status] ?? s.status;
+}
+
 const STATUS: Record<string, string> = {
   queued: 'queued', running: 'working', idle: 'REPLIED — waiting for you', failed: 'FAILED', stopped: 'stopped',
 };
@@ -61,8 +79,7 @@ export function formatList(sessions: DevSessionView[], others: OtherSessionView[
   lines.push('', 'Sessions started from here (you can answer these):');
   if (!sessions.length) lines.push('  (none)');
   for (const s of sessions) {
-    const state = s.stuck ? `STUCK — no activity since ${ago(s.lastActivityAt, now)}` : STATUS[s.status] ?? s.status;
-    lines.push(`#${s.id} "${s.title}" — ${state} (updated ${ago(s.updatedAt, now)}${s.branch ? `, branch ${s.branch}` : ''})`);
+    lines.push(`#${s.id} "${s.title}" — ${statusText(s, now)} (updated ${ago(s.updatedAt, now)}${s.branch ? `, branch ${s.branch}` : ''}${s.night ? ', night' : ''})`);
     if (s.status === 'running' && s.lastActivity) lines.push(`   now: ${s.lastActivity.text}`);
     if (s.status === 'failed' && s.error) lines.push(`   error: ${s.error.slice(0, 200)}`);
     if ((s.status === 'idle' || s.status === 'failed') && s.lastText) lines.push(`   reply: ${s.lastText.slice(0, 400)}`);
@@ -80,7 +97,8 @@ export function formatList(sessions: DevSessionView[], others: OtherSessionView[
 
 export function formatSession(s: DevSessionView, now = Date.now()): string {
   return [
-    `#${s.id} "${s.title}" — ${s.stuck ? 'STUCK' : STATUS[s.status] ?? s.status}`,
+    `#${s.id} "${s.title}" — ${statusText(s, now)}${s.night ? ' · night session' : ''}`,
+    ...(s.limitHits && s.lastLimitAt ? [`usage limit hit ${s.limitHits}× in a row, last ${ago(s.lastLimitAt, now)}`] : []),
     `branch: ${s.branch ?? '(not created yet)'} · turns: ${s.turns} · started ${ago(s.createdAt, now)} · last activity ${ago(s.lastActivityAt, now)}`,
     `task: ${s.prompt}`,
     ...(s.error ? [`error: ${s.error}`] : []),
@@ -145,16 +163,20 @@ export function registerClaudeSessionTools(server: McpServer): void {
         'worktree and branch (mcp/session-N) off origin/main, with read access to the live data folder (SQLite DB) ' +
         'and the api. It runs unattended in auto permission mode, commits and pushes its branch, and does not merge ' +
         'or deploy unless the task says so. Returns at once; follow it with list_claude_sessions / get_claude_session ' +
-        'and answer it with message_claude_session. Up to 4 run at the same time (runner.env DEV_PARALLEL); more wait in a queue.',
+        'and answer it with message_claude_session. Up to 4 run at the same time (runner.env DEV_PARALLEL); more wait in a queue. ' +
+        'when: "night" keeps it queued until the night window (00:00–04:30 Israel time) so heavy work does not use the ' +
+        'daytime 5-hour usage window; it starts only inside that window (a turn already running finishes). Default "now". ' +
+        'A session that hits the usage limit waits for the reset and then continues on its own.',
       inputSchema: {
         task: z.string().min(1).describe('What to do, in any language. Say explicitly if it may change the live DB or deploy.'),
         title: z.string().max(80).optional().describe('Short name for the list'),
+        when: z.enum(['now', 'night']).optional().describe('"now" (default) or "night": start only between 00:00 and 04:30 Israel time'),
       },
     },
-    async ({ task, title }) => {
+    async ({ task, title, when }) => {
       try {
-        const s = await runner<DevSessionView>('/dev-sessions', { prompt: task, title });
-        return text(`Started #${s.id} "${s.title}" — ${STATUS[s.status] ?? s.status}${s.branch ? ` on ${s.branch}` : ''}. Check back with list_claude_sessions.`);
+        const s = await runner<DevSessionView>('/dev-sessions', { prompt: task, title, ...(when ? { when } : {}) });
+        return text(`Started #${s.id} "${s.title}" — ${statusText(s)}${s.branch ? ` on ${s.branch}` : ''}. Check back with list_claude_sessions.`);
       } catch (e) {
         return fail(e);
       }
@@ -165,13 +187,17 @@ export function registerClaudeSessionTools(server: McpServer): void {
     'message_claude_session',
     {
       title: 'Answer / continue a Claude Code session',
-      description: 'Send the owner\'s answer or a follow-up to a session started with start_claude_session that has replied, failed or was stopped. It continues in the same Claude session and worktree.',
-      inputSchema: { id: z.number().int().describe('Session number'), message: z.string().min(1) },
+      description: 'Send the owner\'s answer or a follow-up to a session started with start_claude_session that has replied, failed or was stopped. It continues in the same Claude session and worktree. A night session stays night unless when: "now".',
+      inputSchema: {
+        id: z.number().int().describe('Session number'),
+        message: z.string().min(1),
+        when: z.enum(['now', 'night']).optional().describe('Change the session\'s mode; default keeps it'),
+      },
     },
-    async ({ id, message }) => {
+    async ({ id, message, when }) => {
       try {
-        const s = await runner<DevSessionView>(`/dev-sessions/${id}/messages`, { text: message });
-        return text(`#${s.id} continues — ${STATUS[s.status] ?? s.status}.`);
+        const s = await runner<DevSessionView>(`/dev-sessions/${id}/messages`, { text: message, ...(when ? { when } : {}) });
+        return text(`#${s.id} continues — ${statusText(s)}.`);
       } catch (e) {
         return fail(e);
       }

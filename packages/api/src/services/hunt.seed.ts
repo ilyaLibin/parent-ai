@@ -6,7 +6,9 @@ import { createCronJob, createHunt, getHuntBySlug, getMetaFlag, setMetaFlag, upd
 // misunderstanding and is retired; what was wanted is a lumber-yard business.
 
 const SIX_MONTHS_MS = 182 * 24 * 3600_000;
-export const WEEKLY_SCHEDULE = '0 6 * * 0'; // Sundays 06:00 (the cron container runs in Asia/Jerusalem)
+// Hunts run at night (Israel time — the cron container has TZ=Asia/Jerusalem) so Claude's usage
+// window is fresh during the day: daily trackers 00:30, weekly hunts 01:30 (runs take ≤45 min).
+export const WEEKLY_SCHEDULE = '30 1 * * 0'; // Sundays 01:30
 
 export const LUMBER_SLUG = 'lumber-yard-business';
 export const LUMBER_NAME = 'עסק מחסן עצים למכירה';
@@ -62,7 +64,7 @@ often vague ("עסק רווחי בתחום הבנייה") — open the vague one
 
 export const FLIGHTS_SLUG = 'flights-thailand-winter-2027';
 export const FLIGHTS_NAME = 'טיסות לתאילנד — חורף 2027–28';
-export const FLIGHTS_SCHEDULE = '0 6 * * 3'; // Wednesdays 06:00 — away from the lumber hunt (Sunday 06:00)
+export const FLIGHTS_SCHEDULE = '30 1 * * 3'; // Wednesdays 01:30 — a different day from the lumber hunt
 /** The travel season is over by then; the tracker expires (cron row disabled). */
 export const FLIGHTS_ENDS_AT = Date.UTC(2028, 1, 15);
 
