@@ -132,7 +132,7 @@ function SummaryStrip({ counts, usage, now, onUsage }: { counts: Record<Column, 
       {stats.map((s) => (
         <div key={s.col} className="card-raised rounded-xl px-3 py-2.5 md:min-w-[120px]" style={tone(s.col)}>
           <div className={`text-2xl font-bold leading-none ${s.n ? 'tone-text' : 'text-fg-muted'}`}>{s.n}</div>
-          <div className="text-[11px] text-fg-muted mt-1.5 flex items-center gap-1.5">
+          <div className="text-[11px] text-fg-muted mt-1.5 flex items-center gap-1.5 whitespace-nowrap">
             <span className={`w-1.5 h-1.5 rounded-full tone-dot ${s.col === 'running' && s.n ? 'board-pulse' : ''}`} />
             {s.label}
           </div>
