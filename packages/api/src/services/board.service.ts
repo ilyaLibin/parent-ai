@@ -119,7 +119,8 @@ export function limitResetText(text: string | null | undefined): string | null {
 /** First few lines of a reply, for the card. */
 export function preview(text: string | null | undefined, maxLines = 3, maxChars = 280): string | null {
   if (!text) return null;
-  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, maxLines);
+  const lines = text.replace(/\*\*(.+?)\*\*/g, '$1').replace(/`([^`\n]+)`/g, '$1').split('\n')
+    .map((l) => l.replace(/^#{1,6}\s+/, '').trim()).filter(Boolean).slice(0, maxLines);
   const out = lines.join('\n');
   return out.length > maxChars ? `${out.slice(0, maxChars - 1)}…` : out || null;
 }

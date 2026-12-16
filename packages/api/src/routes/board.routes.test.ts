@@ -24,7 +24,7 @@ const SESSIONS: RunnerDevSession[] = [
   dev(1, { status: 'queued', startsAt: NOW }),
   dev(2, { status: 'queued', night: true, startsAt: Date.UTC(2026, 11, 16, 22, 0) }),
   dev(3, { status: 'running', stuck: true }),
-  dev(4, { status: 'idle', lastText: 'Done.\nBranch pushed.\nTests pass.\nMore detail here.' }),
+  dev(4, { status: 'idle', lastText: '## Done.\n**Branch** `mcp/session-4` pushed.\nTests pass.\nMore detail here.' }),
   dev(5, { status: 'idle', merged: true, lastText: 'merged' }),
   dev(6, { status: 'queued', notBefore: NOW + 2 * H, startsAt: NOW + 2 * H, limitHits: 1, lastLimitAt: NOW - 30 * 60_000, error: 'usage limit hit — resumes on its own' }),
   dev(7, { status: 'failed', error: "You've hit your 5-hour limit · resets 10:40pm (Asia/Jerusalem)", updatedAt: NOW - 3 * H }),
@@ -61,7 +61,7 @@ test('GET /board: sessions go to the right column with the reason on the card', 
   assert.deepEqual([by['2'].column, by['2'].reason], ['tonight', 'night']);
   assert.deepEqual([by['3'].column, by['3'].reason], ['running', 'stuck']);
   assert.deepEqual([by['4'].column, by['4'].reason], ['waiting', 'replied']);
-  assert.equal(by['4'].preview, 'Done.\nBranch pushed.\nTests pass.');
+  assert.equal(by['4'].preview, 'Done.\nBranch mcp/session-4 pushed.\nTests pass.', 'markdown markers dropped');
   assert.deepEqual([by['5'].column, by['5'].reason], ['done', 'merged']);
   assert.deepEqual([by['6'].column, by['6'].reason, by['6'].resetAt], ['waiting', 'usage-limit', NOW + 2 * H]);
   assert.deepEqual([by['7'].column, by['7'].reason, by['7'].limitText], ['waiting', 'usage-limit', 'resets 10:40pm (Asia/Jerusalem)']);
