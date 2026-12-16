@@ -2,6 +2,7 @@ import Database, { type Database as DatabaseType } from 'better-sqlite3';
 import { mkdirSync, readFileSync, readdirSync } from 'fs';
 import { dirname, join, basename } from 'path';
 import { fileURLToPath } from 'url';
+import { parseUsageLimit } from './usage-limit.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DB_PATH = process.env.DB_PATH || './data/messages.db';
@@ -340,6 +341,12 @@ if (!recipeColumns.some((c) => c.name === 'has_video')) db.exec('ALTER TABLE rec
 // is fixed per task, but ad-hoc runs like telegram-chat get a different prompt every time).
 const taskRunColumns = db.pragma('table_info(task_runs)') as { name: string }[];
 if (!taskRunColumns.some((c) => c.name === 'prompt')) db.exec('ALTER TABLE task_runs ADD COLUMN prompt TEXT');
+// Retries from the dashboard: retry_of = the failed run this one re-runs; retried_by = the newest
+// run that re-ran this one; retry_at = when a run that failed on Claude's usage limit is retried
+// automatically (reset + 2 min; cleared when it can't be).
+for (const col of ['retry_of', 'retried_by', 'retry_at']) {
+  if (!taskRunColumns.some((c) => c.name === col)) db.exec(`ALTER TABLE task_runs ADD COLUMN ${col} INTEGER`);
+}
 
 // Migrate: add color column to action_items if missing
 const actionColumns = db.pragma('table_info(action_items)') as { name: string }[];
@@ -949,12 +956,27 @@ export interface TaskRun {
   model: string | null;
   token_usage_json: string | null;
   prompt: string | null;
+  retry_of: number | null;
+  retried_by: number | null;
+  retry_at: number | null;
 }
 
-export function createTaskRun(run: { task_id: number; started_at: number; model?: string | null; prompt?: string | null }): number {
-  const result = db.prepare('INSERT INTO task_runs (task_id, started_at, model, prompt) VALUES (?, ?, ?, ?)')
-    .run(run.task_id, run.started_at, run.model ?? null, run.prompt ?? null);
-  return result.lastInsertRowid as number;
+export function createTaskRun(run: { task_id: number; started_at: number; model?: string | null; prompt?: string | null; retry_of?: number | null }): number {
+  const result = db.prepare('INSERT INTO task_runs (task_id, started_at, model, prompt, retry_of) VALUES (?, ?, ?, ?, ?)')
+    .run(run.task_id, run.started_at, run.model ?? null, run.prompt ?? null, run.retry_of ?? null);
+  const id = result.lastInsertRowid as number;
+  if (run.retry_of) db.prepare('UPDATE task_runs SET retried_by = ?, retry_at = NULL WHERE id = ?').run(id, run.retry_of);
+  return id;
+}
+
+/** The end of a failed run's text, where Claude's usage-limit error shows up (error, result, last steps). */
+function failureText(data: { error?: string | null; result_text?: string | null; steps_json?: string | null }): string {
+  let tail = '';
+  try {
+    const steps = JSON.parse(data.steps_json || '[]') as { content?: unknown }[];
+    if (Array.isArray(steps)) tail = steps.slice(-2).map((s) => (typeof s?.content === 'string' ? s.content.slice(0, 2000) : '')).join('\n');
+  } catch { /* not JSON */ }
+  return [data.error ?? '', data.result_text?.slice(0, 2000) ?? '', tail].join('\n');
 }
 
 export function updateTaskRunSteps(id: number, stepsJson: string): void {
@@ -962,8 +984,30 @@ export function updateTaskRunSteps(id: number, stepsJson: string): void {
 }
 
 export function completeTaskRun(id: number, data: { completed_at: number; success: boolean; error?: string | null; steps_json?: string | null; result_text?: string | null; token_usage_json?: string | null }): void {
-  db.prepare(`UPDATE task_runs SET completed_at = ?, success = ?, error = ?, steps_json = ?, result_text = ?, token_usage_json = ? WHERE id = ?`)
-    .run(data.completed_at, data.success ? 1 : 0, data.error ?? null, data.steps_json ?? null, data.result_text ?? null, data.token_usage_json ?? null, id);
+  const retryAt = data.success ? null : parseUsageLimit(failureText(data), data.completed_at);
+  db.prepare(`UPDATE task_runs SET completed_at = ?, success = ?, error = ?, steps_json = ?, result_text = ?, token_usage_json = ?, retry_at = ? WHERE id = ?`)
+    .run(data.completed_at, data.success ? 1 : 0, data.error ?? null, data.steps_json ?? null, data.result_text ?? null, data.token_usage_json ?? null, retryAt, id);
+}
+
+/** Failed runs whose automatic retry (after a usage-limit reset) is due and not done yet. */
+export function dueRunRetries(now: number): TaskRun[] {
+  return db.prepare('SELECT * FROM task_runs WHERE success = 0 AND retry_at IS NOT NULL AND retry_at <= ? AND retried_by IS NULL ORDER BY retry_at ASC LIMIT 5')
+    .all(now) as TaskRun[];
+}
+
+export function clearRunRetryAt(id: number): void {
+  db.prepare('UPDATE task_runs SET retry_at = NULL WHERE id = ?').run(id);
+}
+
+/** How many retries lead to this run (0 = an original run). */
+export function retryDepth(id: number): number {
+  let depth = 0;
+  let cur = getTaskRun(id);
+  while (cur?.retry_of && depth < 50) {
+    depth++;
+    cur = getTaskRun(cur.retry_of);
+  }
+  return depth;
 }
 
 export function getTaskRuns(taskId?: number, limit = 50): TaskRun[] {

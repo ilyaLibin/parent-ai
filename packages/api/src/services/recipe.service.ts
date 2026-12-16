@@ -98,14 +98,18 @@ function parseJson(text: string | undefined): unknown {
   }
 }
 
-export async function importRecipe(url: string, opts: { force?: boolean } = {}): Promise<{ recipe: Recipe; duplicate: boolean }> {
+export async function importRecipe(
+  url: string,
+  opts: { force?: boolean; retryOf?: number; onRun?: (runId: number) => void } = {},
+): Promise<{ recipe: Recipe; duplicate: boolean }> {
   const cleanUrl = stripQuery(url);
   const early = findRecipe({ sourceUrl: cleanUrl });
   if (early && !opts.force) return { recipe: early, duplicate: true };
 
   const steps: { type: 'text'; content: string }[] = [];
   const tokens = { input_tokens: 0, output_tokens: 0 };
-  const runId = createTaskRun({ task_id: importTaskId(), started_at: Date.now(), model: GEMINI_MODEL, prompt: `import ${cleanUrl}` });
+  const runId = createTaskRun({ task_id: importTaskId(), started_at: Date.now(), model: GEMINI_MODEL, prompt: `import ${cleanUrl}`, retry_of: opts.retryOf });
+  opts.onRun?.(runId);
   let jobId: string | null = null;
   let geminiFile: string | null = null;
 
