@@ -33,6 +33,10 @@ async function main() {
   seedHunts();
   const { startHuntWatcher } = await import('./services/hunt.service.js');
   startHuntWatcher();
+
+  // Security monitor (host LaunchAgents): one Telegram alert if its heartbeat stops for >2 h.
+  const { startSecmonDeadman } = await import('./services/secmon.service.js');
+  startSecmonDeadman();
 }
 
 main();
