@@ -104,14 +104,7 @@ export function BoardView({ initial }: { initial: Board | null }) {
         <>
           <SummaryStrip counts={counts} usage={board.usage} now={now} onUsage={() => board.usage && setOpenKey(board.usage.sessionKey)} />
           <BrowserStrip browser={board.browser} now={now} />
-          {!actions && (
-            <div className="mt-3 rounded-xl px-3 py-2 text-[11px] text-fg-muted border border-dashed border-border flex items-center gap-2 font-content">
-              <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
-                <rect x="5" y="11" width="14" height="9" rx="2" strokeWidth={1.8} /><path strokeWidth={1.8} d="M8 11V8a4 4 0 118 0v3" />
-              </svg>
-              Read-only here. Answering, approving and stopping sessions works only on brain.chia.so (Cloudflare Access).
-            </div>
-          )}
+          {!actions && <ReadOnlyNote reason={board.actions.reason} />}
 
           <div className="flex items-baseline justify-between gap-3 mt-7 mb-3">
             <h3 className="text-xs font-bold uppercase tracking-[0.14em] text-fg-secondary">Sessions</h3>
@@ -379,6 +372,35 @@ function SessionCard({ s, now, actions, busy, run, onOpen }: { s: BoardSession; 
           ))}
           <button onClick={onOpen} disabled={!!busy} className="rounded-lg px-2.5 py-1.5 text-[11px] font-semibold btn-raised text-fg-secondary disabled:opacity-50">Reply…</button>
         </div>
+      )}
+    </div>
+  );
+}
+
+export const SECURE_BOARD_URL = 'https://brain.chia.so/board';
+
+/**
+ * Why the buttons are missing. The actions drive Claude with shell access on the Mac, so the api
+ * accepts them only with a Cloudflare Access login, i.e. on brain.chia.so. On the LAN (brain.local,
+ * :3333) there is no such login: read-only, with a link to the secure address.
+ */
+function ReadOnlyNote({ reason }: { reason: string | null }) {
+  const [onSecureHost, setOnSecureHost] = useState(false);
+  useEffect(() => setOnSecureHost(window.location.hostname === 'brain.chia.so'), []);
+  return (
+    <div className="mt-3 rounded-xl px-3 py-2.5 text-[12px] text-fg-secondary border border-dashed border-border flex items-start gap-2 font-content">
+      <svg className="w-4 h-4 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+        <rect x="5" y="11" width="14" height="9" rx="2" strokeWidth={1.8} /><path strokeWidth={1.8} d="M8 11V8a4 4 0 118 0v3" />
+      </svg>
+      {onSecureHost ? (
+        <span>
+          Read-only: your Cloudflare Access login could not be verified ({reason ?? 'unknown'}). Reload the page; if it stays, log in to Access again.
+        </span>
+      ) : (
+        <span>
+          Read-only on the home network. Answering, approving, stopping and archiving run Claude with shell access on the Mac, so they work only behind the Cloudflare Access login:{' '}
+          <a href={SECURE_BOARD_URL} className="font-semibold underline underline-offset-2 text-fg-secondary">open brain.chia.so/board</a>
+        </span>
       )}
     </div>
   );

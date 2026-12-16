@@ -42,6 +42,8 @@ function devView(s: DevSession, full = false, dev?: DevSessions) {
   return {
     ...rest,
     merged: dev ? dev.isMerged(s) : false,
+    // Worktree and branch both deleted: nothing left to answer or approve.
+    workGone: dev ? dev.workGone(s) : false,
     stuck: isStuck(s),
     // A queued session: when it may start (night window and/or usage-limit reset).
     startsAt: s.status === 'queued' ? startsAt(s) : null,
