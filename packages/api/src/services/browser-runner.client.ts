@@ -77,3 +77,35 @@ export async function submitAnalysis(prompt: string, files: { name: string; data
 export async function getAnalysis(id: string): Promise<AnalysisJob> {
   return (await (await ok(await call(`/analyze/${encodeURIComponent(id)}`))).json()) as AnalysisJob;
 }
+
+// --- dev sessions (Claude Code on the repo) and active tasks, for the dashboard's task board ---
+
+export interface RunnerActivity { at: number; kind: string; text: string }
+export interface RunnerDevSession {
+  id: number; sessionId: string; title: string; prompt: string; status: string; stuck: boolean; merged?: boolean;
+  branch: string | null; lastText: string | null; error: string | null; lastActivityAt: number;
+  turns: number; costUsd: number; createdAt: number; updatedAt: number;
+  lastActivity?: RunnerActivity | null; activity?: RunnerActivity[];
+  night?: boolean; notBefore?: number | null; startsAt?: number | null; limitHits?: number; lastLimitAt?: number | null;
+}
+export interface RunnerOtherSession {
+  sessionId: string; project: string; cwd: string | null; branch: string | null; updatedAt: number;
+  state: string; lastPrompt: string | null; lastReply: string | null; lastTool: string | null;
+}
+export interface RunnerTask { id: number; status: string; prompt: string; silent?: boolean; createdAt: number; updatedAt: number }
+
+export async function listDevSessions(hours: number, timeoutMs = 8_000): Promise<{ sessions: RunnerDevSession[]; otherSessions: RunnerOtherSession[] }> {
+  return (await (await ok(await call(`/dev-sessions?hours=${hours}`, { timeoutMs }))).json()) as { sessions: RunnerDevSession[]; otherSessions: RunnerOtherSession[] };
+}
+
+/** One session with its full last reply and activity (or an external session's messages); null = unknown. */
+export async function getDevSession(key: string, timeoutMs = 8_000): Promise<Record<string, unknown> | null> {
+  const res = await call(`/dev-sessions/${encodeURIComponent(key)}`, { timeoutMs });
+  if (res.status === 404) return null;
+  return (await (await ok(res)).json()) as Record<string, unknown>;
+}
+
+export async function activeBrowserTasks(timeoutMs = 8_000): Promise<RunnerTask[]> {
+  const { tasks } = (await (await ok(await call('/tasks?active=1', { timeoutMs }))).json()) as { tasks: RunnerTask[] };
+  return tasks;
+}

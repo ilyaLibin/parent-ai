@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { ThemeToggle } from './components/theme-toggle';
 
 const links = [
+  { href: '/board', label: 'board' },
   { href: '/tasks', label: 'tasks' },
   { href: '/action-items', label: 'action items' },
   { href: '/knowledge', label: 'knowledge' },
