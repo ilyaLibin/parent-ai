@@ -146,7 +146,8 @@ test('GET /board: recurring jobs with schedule in words, next run (Israel time),
   // Enabled rows first, soonest first.
   const enabled = b.recurring.filter((r) => r.enabled).map((r) => r.nextRunAt!);
   assert.deepEqual(enabled, [...enabled].sort((a, z) => a - z));
-  assert.ok(b.recurring.findIndex((r) => !r.enabled) > b.recurring.findLastIndex((r) => r.enabled));
+  const flags = b.recurring.map((r) => r.enabled);
+  assert.deepEqual(flags, [...flags].sort((a, z) => Number(z) - Number(a)));
 });
 
 test('GET /board/sessions/:key: full reply and newest activity first; bad key, unknown, runner error', async () => {
