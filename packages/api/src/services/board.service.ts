@@ -1,24 +1,23 @@
-import { CronExpressionParser } from 'cron-parser';
-import cronstrue from 'cronstrue';
-import { db, getCronJobs, type CronJob } from '@parent-ai/shared';
-import { listHunts, listHuntRuns, type Hunt, type HuntRun } from '@parent-ai/shared';
+import { db } from '@parent-ai/shared';
 import {
-  browserRunnerConfigured, listDevSessions, activeBrowserTasks,
+  browserRunnerConfigured, listDevSessions, getDevSession, activeBrowserTasks,
   type RunnerDevSession, type RunnerOtherSession, type RunnerTask,
 } from './browser-runner.client.js';
-import { loadSnapshots } from './harel.service.js';
 
-// The dashboard's task board (/board): read-only. Claude Code dev sessions as kanban columns,
-// every recurring job (cron tasks + hunts) with its next and last run, the browser tasks in
-// flight, and the last usage-limit hit. Everything is computed here so the page only renders.
+// The dashboard's task board (/board): the Claude Code sessions the owner started, as kanban
+// columns, plus the browser tasks in flight and the last usage-limit hit. Actions on the cards
+// (answer, approve, stop, archive) live in routes/board.routes.ts behind Cloudflare Access.
 
-export const TZ = 'Asia/Jerusalem';
-export type Column = 'queued' | 'tonight' | 'running' | 'waiting' | 'done' | 'failed';
-export const COLUMNS: Column[] = ['queued', 'tonight', 'running', 'waiting', 'done', 'failed'];
+export type Column = 'needs' | 'running' | 'waiting' | 'queued' | 'tonight' | 'done';
+export const COLUMNS: Column[] = ['needs', 'running', 'waiting', 'queued', 'tonight', 'done'];
 
 /** Why a card is in its column (the badge on the card). */
 export type Reason =
-  | 'replied' | 'usage-limit' | 'needs-approval' | 'stuck' | 'night' | 'merged' | 'stopped' | 'interrupted' | 'error' | null;
+  | 'question' | 'approval' | 'decision' | 'failed' | 'permission'   // needs you
+  | 'usage-limit'                                                     // waiting
+  | 'stuck' | 'night'
+  | 'merged' | 'reported-done' | 'archived' | 'stopped'               // done
+  | null;
 
 export interface BoardSession {
   /** Runner sessions: the number; local sessions: the Claude session id. Used for /board/sessions/:key. */
@@ -31,82 +30,47 @@ export interface BoardSession {
   status: string;
   column: Column;
   reason: Reason;
+  /** One line: what the owner needs to do ("asks: approve deploy?"), or why it waits / is done. */
+  need: string | null;
+  /** Approval about merging / deploying: the card offers "Approve: merge & deploy". */
+  approveMerge: boolean;
   createdAt: number | null;
   updatedAt: number;
   lastActivityAt: number;
-  /** Queued: when it may start (night window / usage-limit reset). */
   startsAt: number | null;
-  /** Usage limit: when it resets (epoch ms) or, for old failures, the text Claude printed. */
   resetAt: number | null;
-  limitText: string | null;
-  /** The first lines of the last reply (or the error). */
   preview: string | null;
   lastActivity: { at: number; kind: string; text: string } | null;
   night: boolean;
   stuck: boolean;
   merged: boolean;
+  archived: boolean;
+  /** Runner sessions that aren't working can be continued with a message. */
+  canMessage: boolean;
+  canStop: boolean;
   turns: number | null;
   costUsd: number | null;
 }
 
-export interface RecurringRun {
-  id: number;
-  at: number;
-  finishedAt: number | null;
-  status: 'ok' | 'failed' | 'running' | 'skipped';
-  error: string | null;
-  /** Dashboard path of the result (task runs) or the board's hunt-run sheet key. */
-  href: string | null;
-}
-
-export interface RecurringRow {
-  kind: 'task' | 'hunt' | 'report';
-  key: string;
-  id: number;
-  name: string;
-  schedule: string | null;
-  scheduleText: string;
-  enabled: boolean;
-  nextRunAt: number | null;
-  lastRun: RecurringRun | null;
-  hunt?: {
-    slug: string;
-    status: string;
-    huntKind: 'listings' | 'price';
-    best: string | null;
-    bestUrl: string | null;
-    detail: string | null;
-    endsAt: number | null;
-    runs: number;
-  };
-}
-
 export interface BoardBrowserTask { id: number; status: string; title: string; silent: boolean; createdAt: number; updatedAt: number }
 
-export interface UsageState {
-  lastHitAt: number;
-  /** When the limit resets (epoch ms), when known. */
-  resetAt: number | null;
-  text: string | null;
-  sessionKey: string;
-  sessionTitle: string;
-}
+export interface UsageState { lastHitAt: number; resetAt: number | null; text: string | null; sessionKey: string; sessionTitle: string }
 
 export interface Board {
   now: number;
   sessions: { available: boolean; error: string | null; items: BoardSession[] };
-  recurring: RecurringRow[];
   browser: { available: boolean; error: string | null; tasks: BoardBrowserTask[] };
   usage: UsageState | null;
 }
 
-// --- sessions -------------------------------------------------------------------------------
-
 const DAY = 86_400_000;
-/** Done / failed cards stay on the board this long. */
-export const FINISHED_KEEP_MS = 7 * DAY;
+/** Done cards stay on the board this long. */
+export const DONE_KEEP_MS = 7 * DAY;
 /** Other Claude Code sessions on the Mac (read from transcripts) show this long. */
 export const LOCAL_KEEP_MS = DAY;
+
+// --- text helpers ---------------------------------------------------------------------------
+
 const LIMIT_RE = /(?:you'?ve|you have) hit your [^\n]{0,40}limit|usage limit (?:reached|hit)|(?:5-hour|weekly) limit/i;
 
 /** "You've hit your 5-hour limit · resets 10:40pm (Asia/Jerusalem)" → "resets 10:40pm (Asia/Jerusalem)". */
@@ -116,27 +80,120 @@ export function limitResetText(text: string | null | undefined): string | null {
   return m ? m[0].trim() : 'usage limit hit';
 }
 
+const unmark = (t: string) => t.replace(/\*\*(.+?)\*\*/g, '$1').replace(/`([^`\n]+)`/g, '$1');
+
 /** First few lines of a reply, for the card. */
 export function preview(text: string | null | undefined, maxLines = 3, maxChars = 280): string | null {
   if (!text) return null;
-  const lines = text.replace(/\*\*(.+?)\*\*/g, '$1').replace(/`([^`\n]+)`/g, '$1').split('\n')
-    .map((l) => l.replace(/^#{1,6}\s+/, '').trim()).filter(Boolean).slice(0, maxLines);
+  const lines = unmark(text).split('\n').map((l) => l.replace(/^#{1,6}\s+/, '').trim()).filter(Boolean).slice(0, maxLines);
   const out = lines.join('\n');
   return out.length > maxChars ? `${out.slice(0, maxChars - 1)}…` : out || null;
 }
 
-export function runnerSessionCard(s: RunnerDevSession, now: number): BoardSession {
+const clip = (s: string, n: number) => {
+  const t = s.replace(/\s+/g, ' ').trim();
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+};
+
+// --- what does a reply need? ----------------------------------------------------------------
+
+export interface ReplyNeed { kind: 'question' | 'approval' | 'decision' | null; need: string | null; approveMerge: boolean }
+
+const NOTHING_RE = /(?:need(?:ed)? from you|waiting (?:on|for) you|מחכה לך|צריך ממך|נדרש ממך)\W{0,6}(?:nothing|none|כלום|שום דבר|אין)|nothing (?:is )?(?:waiting|pending|needed) (?:for|from) you|אין צורך בפעולה|לא צריך ממך (?:כלום|שום דבר)/i;
+const APPROVAL_RE = /(?:waiting for|awaiting|needs?|requires?|pending) (?:your )?(?:separate )?approv\w*|(?:once|when|if) you approve|approve (?:the )?(?:merge|deploy|this)|(?:כש|אם |ברגע ש)תאשר|(?:ממתין|מחכה|מחכים) ל?אישור|צריך (?:את )?(?:ה)?אישור|(?:ה)?אישור (?:ה)?נפרד|אחרי שתאשר|באישורך/i;
+const DECISION_RE = /waiting (?:for|on) your (?:decision|call|choice)|your (?:decision|call)\b|(?:ממתין|מחכה) (?:ל)?החלטה|ההחלטה שלך|תחליט|(?:need|want) you to (?:decide|choose|pick)/i;
+const ASK_HEAD_RE = /^\W*(?:need(?:ed)? from you|question for you|waiting (?:on|for) you|decision|שאלה|מחכה לך|צריך ממך|נדרש ממך|ממתין להחלטה שלך)\W*[:：]/i;
+const MERGE_RE = /merge|deploy|מיזוג|למזג|מוזג|פריסה|לפרוס|deploy\.sh/i;
+
+/** The sentence around a match (one line, no markdown). */
+function sentenceAt(text: string, index: number): string {
+  const start = Math.max(text.lastIndexOf('\n', index - 1), text.slice(0, index).search(/[.!?]\s[^.!?]*$/) + 1, 0);
+  let end = text.slice(index).search(/[.!?](?:\s|$)|\n/);
+  end = end < 0 ? text.length : index + end + 1;
+  return clip(unmark(text.slice(start, end)).replace(/^[\s\-–•*#\d.)]+/, ''), 140);
+}
+
+/**
+ * Reads a finished turn's reply: does it ask the owner something (a question, an approval, a decision),
+ * or is it a report with nothing pending? Looks at the end of the reply, where the reports put it.
+ */
+export function classifyReply(text: string | null | undefined): ReplyNeed {
+  if (!text?.trim()) return { kind: null, need: null, approveMerge: false };
+  const tail = text.slice(-1500);
+  if (NOTHING_RE.test(tail)) return { kind: null, need: null, approveMerge: false };
+  const approval = tail.match(APPROVAL_RE);
+  if (approval?.index !== undefined) {
+    const s = sentenceAt(tail, approval.index);
+    return { kind: 'approval', need: /approv|אישור|תאשר/i.test(s) ? s : `approve: ${s}`, approveMerge: MERGE_RE.test(s) || MERGE_RE.test(tail.slice(Math.max(0, approval.index - 300), approval.index + 300)) };
+  }
+  const decision = tail.match(DECISION_RE);
+  if (decision?.index !== undefined) {
+    const s = sentenceAt(tail, decision.index);
+    return { kind: 'decision', need: /decision|decide|החלטה|תחליט/i.test(s) ? s : `decide: ${s}`, approveMerge: false };
+  }
+  // A "Need from you: …" line, or a question in the last paragraphs (not inside code or a URL).
+  const lines = tail.split('\n');
+  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 14); i--) {
+    const raw = unmark(lines[i]).trim();
+    if (ASK_HEAD_RE.test(raw)) {
+      const rest = clip(raw.replace(ASK_HEAD_RE, '') || unmark(lines[i + 1] ?? ''), 140);
+      if (rest) return { kind: 'question', need: `asks: ${rest}`, approveMerge: MERGE_RE.test(rest) };
+    }
+  }
+  const prose = tail.split('\n').slice(-10).join('\n').replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '').replace(/https?:\/\/\S+/g, '');
+  const q = prose.match(/[^\n.!?]{8,}\?(?=\s|$)/g);
+  if (q?.length) {
+    const s = clip(unmark(q[q.length - 1]).replace(/^[\s\-–•*#\d.)]+/, ''), 140);
+    return { kind: 'question', need: `asks: ${s}`, approveMerge: MERGE_RE.test(s) };
+  }
+  return { kind: null, need: null, approveMerge: false };
+}
+
+// --- archive (the owner moved a card to Done) -----------------------------------------------
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS board_archive (
+    session_key TEXT PRIMARY KEY,
+    archived_at INTEGER NOT NULL,
+    session_updated_at INTEGER NOT NULL,   -- the session's updatedAt when archived: newer activity un-archives it
+    note TEXT,
+    by TEXT
+  );
+`);
+
+interface ArchiveRow { session_key: string; archived_at: number; session_updated_at: number; note: string | null; by: string | null }
+
+export function archiveSession(key: string, sessionUpdatedAt: number, note: string | null, by: string | null, now = Date.now()): void {
+  db.prepare(`INSERT INTO board_archive (session_key, archived_at, session_updated_at, note, by) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(session_key) DO UPDATE SET archived_at = excluded.archived_at, session_updated_at = excluded.session_updated_at, note = excluded.note, by = excluded.by`)
+    .run(key, now, sessionUpdatedAt, note, by);
+}
+
+export function unarchiveSession(key: string): void {
+  db.prepare('DELETE FROM board_archive WHERE session_key = ?').run(key);
+}
+
+function archived(): Map<string, ArchiveRow> {
+  return new Map((db.prepare('SELECT * FROM board_archive').all() as ArchiveRow[]).map((r) => [r.session_key, r]));
+}
+
+// --- cards ----------------------------------------------------------------------------------
+
+export function runnerSessionCard(s: RunnerDevSession, now: number, fullText?: string | null, arch?: ArchiveRow): BoardSession {
   const merged = !!s.merged;
+  const text = fullText ?? s.lastText;
   let column: Column;
   let reason: Reason = null;
+  let need: string | null = null;
+  let approveMerge = false;
   let resetAt: number | null = null;
-  let limitText: string | null = null;
   switch (s.status) {
     case 'queued':
       if (s.notBefore && s.notBefore > now) {
         column = 'waiting';
         reason = 'usage-limit';
         resetAt = s.notBefore;
+        need = 'usage limit — resumes on its own';
       } else if (s.night) {
         column = 'tonight';
         reason = 'night';
@@ -144,75 +201,110 @@ export function runnerSessionCard(s: RunnerDevSession, now: number): BoardSessio
       break;
     case 'running':
       column = 'running';
-      if (s.stuck) reason = 'stuck';
+      if (s.stuck) {
+        reason = 'stuck';
+        need = 'no activity for a while';
+      }
       break;
-    case 'idle':
-      column = merged ? 'done' : 'waiting';
-      reason = merged ? 'merged' : 'replied';
-      break;
-    case 'failed': {
-      limitText = limitResetText(s.error) ?? limitResetText(s.lastText);
+    case 'idle': {
       if (merged) {
         column = 'done';
         reason = 'merged';
-      } else if (limitText) {
-        // An old turn that stopped on the usage limit (before auto-resume): it waits for a message.
-        column = 'waiting';
-        reason = 'usage-limit';
+        break;
+      }
+      const c = classifyReply(text);
+      if (c.kind) {
+        column = 'needs';
+        reason = c.kind;
+        need = c.need;
+        approveMerge = c.approveMerge;
       } else {
-        column = 'failed';
-        reason = /runner restart/i.test(s.error ?? '') ? 'interrupted' : 'error';
+        column = 'done';
+        reason = 'reported-done';
       }
       break;
     }
+    case 'failed': {
+      if (merged) {
+        column = 'done';
+        reason = 'merged';
+        break;
+      }
+      column = 'needs';
+      reason = 'failed';
+      const limit = limitResetText(s.error) ?? limitResetText(s.lastText);
+      need = limit
+        ? `stopped on the usage limit (${limit}) — send a message to continue`
+        : /runner restart/i.test(s.error ?? '') ? 'interrupted by a runner restart — send a message to continue'
+        : `failed: ${clip(s.error ?? 'unknown error', 120)}`;
+      break;
+    }
     case 'stopped':
-      column = merged ? 'done' : 'failed';
+      column = 'done';
       reason = merged ? 'merged' : 'stopped';
       break;
     default:
-      column = 'failed';
-      reason = 'error';
+      column = 'needs';
+      reason = 'failed';
+      need = `unknown status ${s.status}`;
   }
-  const text = s.status === 'failed' && !merged ? s.error || s.lastText : s.lastText || s.error;
+  // The owner archived it, and nothing happened since: Done.
+  const isArchived = !!arch && s.updatedAt <= arch.session_updated_at && s.status !== 'running' && s.status !== 'queued';
+  if (isArchived && column !== 'done') {
+    column = 'done';
+    reason = 'archived';
+    need = arch!.note ? clip(arch!.note, 120) : null;
+    approveMerge = false;
+  }
+  const shown = s.status === 'failed' && !merged ? s.error || s.lastText : s.lastText || s.error;
   return {
     key: String(s.id), id: s.id, source: 'runner', title: s.title, branch: s.branch, project: null, status: s.status,
-    column, reason, createdAt: s.createdAt, updatedAt: s.updatedAt, lastActivityAt: s.lastActivityAt,
-    startsAt: s.status === 'queued' ? s.startsAt ?? null : null, resetAt, limitText,
-    preview: s.status === 'queued' && !s.lastText ? preview(s.prompt) : preview(text),
-    lastActivity: s.lastActivity ?? null, night: !!s.night, stuck: !!s.stuck, merged,
+    column, reason, need, approveMerge, createdAt: s.createdAt, updatedAt: s.updatedAt, lastActivityAt: s.lastActivityAt,
+    startsAt: s.status === 'queued' ? s.startsAt ?? null : null, resetAt,
+    preview: s.status === 'queued' && !s.lastText ? preview(s.prompt) : preview(shown),
+    lastActivity: s.lastActivity ?? null, night: !!s.night, stuck: !!s.stuck, merged, archived: isArchived,
+    canMessage: s.status === 'idle' || s.status === 'failed' || s.status === 'stopped',
+    canStop: s.status === 'running' || s.status === 'queued',
     turns: s.turns, costUsd: s.costUsd,
   };
 }
 
-const LOCAL_COLUMN: Record<string, [Column, Reason]> = {
-  working: ['running', null],
-  stuck: ['running', 'stuck'],
-  tool_pending: ['waiting', 'needs-approval'],
-  replied: ['waiting', 'replied'],
-  interrupted: ['failed', 'interrupted'],
+const LOCAL_COLUMN: Record<string, [Column, Reason, string | null]> = {
+  working: ['running', null, null],
+  stuck: ['running', 'stuck', 'no progress for a while'],
+  tool_pending: ['needs', 'permission', 'a tool is waiting — maybe a permission prompt in that terminal'],
+  replied: ['done', 'reported-done', null],
+  interrupted: ['done', 'stopped', null],
 };
 
-/** Session in the Mac's transcripts that the runner didn't start (read-only). Browser-agent runs are browser tasks, not sessions. */
-export function localSessionCard(o: RunnerOtherSession): BoardSession | null {
+/** A session in the Mac's transcripts that the runner didn't start (read-only). Browser-agent runs are browser tasks, not sessions. */
+export function localSessionCard(o: RunnerOtherSession, arch?: ArchiveRow): BoardSession | null {
   if (/browser-agent/.test(o.project) || /browser-agent/.test(o.cwd ?? '')) return null;
-  const [column, reason] = LOCAL_COLUMN[o.state] ?? ['waiting', null];
+  let [column, reason, need] = LOCAL_COLUMN[o.state] ?? ['done', null, null];
+  if (o.state === 'replied') {
+    const c = classifyReply(o.lastReply);
+    if (c.kind) [column, reason, need] = ['needs', c.kind, c.need];
+  }
+  const isArchived = !!arch && o.updatedAt <= arch.session_updated_at;
+  if (isArchived && column === 'needs') [column, reason, need] = ['done', 'archived', arch!.note];
   const project = (o.cwd ?? o.project).split('/').filter(Boolean).slice(-2).join('/');
-  const title = preview(o.lastPrompt, 1, 80) ?? project;
   return {
-    key: o.sessionId, id: null, source: 'local', title, branch: o.branch && o.branch !== 'HEAD' ? o.branch : null, project,
-    status: o.state, column, reason, createdAt: null, updatedAt: o.updatedAt, lastActivityAt: o.updatedAt,
-    startsAt: null, resetAt: null, limitText: limitResetText(o.lastReply),
+    key: o.sessionId, id: null, source: 'local', title: preview(o.lastPrompt, 1, 80) ?? project,
+    branch: o.branch && o.branch !== 'HEAD' ? o.branch : null, project,
+    status: o.state, column, reason, need, approveMerge: false, createdAt: null, updatedAt: o.updatedAt, lastActivityAt: o.updatedAt,
+    startsAt: null, resetAt: null,
     preview: preview(o.lastReply) ?? (o.lastTool ? `→ ${o.lastTool}` : null),
     lastActivity: o.lastTool ? { at: o.updatedAt, kind: 'tool', text: o.lastTool } : null,
-    night: false, stuck: o.state === 'stuck', merged: false, turns: null, costUsd: null,
+    night: false, stuck: o.state === 'stuck', merged: false, archived: isArchived, canMessage: false, canStop: false, turns: null, costUsd: null,
   };
 }
 
-export function sessionCards(sessions: RunnerDevSession[], others: RunnerOtherSession[], now: number): BoardSession[] {
+export function sessionCards(sessions: RunnerDevSession[], others: RunnerOtherSession[], now: number, fullTexts: Map<string, string | null> = new Map()): BoardSession[] {
+  const arch = archived();
   const cards = [
-    ...sessions.map((s) => runnerSessionCard(s, now)),
-    ...others.filter((o) => now - o.updatedAt <= LOCAL_KEEP_MS).map(localSessionCard).filter((c): c is BoardSession => !!c),
-  ].filter((c) => !(c.column === 'done' || c.column === 'failed') || now - c.updatedAt <= FINISHED_KEEP_MS);
+    ...sessions.map((s) => runnerSessionCard(s, now, fullTexts.get(String(s.id)), arch.get(String(s.id)))),
+    ...others.filter((o) => now - o.updatedAt <= LOCAL_KEEP_MS).map((o) => localSessionCard(o, arch.get(o.sessionId))).filter((c): c is BoardSession => !!c),
+  ].filter((c) => c.column !== 'done' || now - c.updatedAt <= DONE_KEEP_MS);
   // Queued/tonight: the next to start first. Everything else: newest first.
   return cards.sort((a, b) => {
     if (a.column === b.column && (a.column === 'queued' || a.column === 'tonight')) return (a.startsAt ?? a.updatedAt) - (b.startsAt ?? b.updatedAt);
@@ -236,122 +328,36 @@ export function usageState(sessions: RunnerDevSession[], now: number): UsageStat
   return best;
 }
 
-// --- recurring ------------------------------------------------------------------------------
-
-/** "At 01:30, only on Sunday" — the cron container runs on Israel time, so this is Israel time. */
-export function describeSchedule(schedule: string | null | undefined): string {
-  if (!schedule?.trim()) return 'manual only';
-  try {
-    return cronstrue.toString(schedule, { use24HourTimeFormat: true, verbose: false });
-  } catch {
-    return schedule;
-  }
-}
-
-export function nextRun(schedule: string | null | undefined, now: number): number | null {
-  if (!schedule?.trim()) return null;
-  try {
-    return CronExpressionParser.parse(schedule, { tz: TZ, currentDate: new Date(now) }).next().toDate().getTime();
-  } catch {
-    return null;
-  }
-}
-
-interface RunRow { id: number; task_id: number; started_at: number; completed_at: number | null; success: number | null; error: string | null }
-
-function lastTaskRuns(): Map<number, RunRow> {
-  const rows = db.prepare(`SELECT r.id, r.task_id, r.started_at, r.completed_at, r.success, r.error FROM task_runs r
-    JOIN (SELECT task_id, MAX(started_at) AS m FROM task_runs GROUP BY task_id) x ON x.task_id = r.task_id AND x.m = r.started_at`).all() as RunRow[];
-  return new Map(rows.map((r) => [r.task_id, r]));
-}
-
-function taskRun(r: RunRow): RecurringRun {
-  return {
-    id: r.id, at: r.started_at, finishedAt: r.completed_at,
-    status: r.success === 1 ? 'ok' : r.success === 0 ? 'failed' : 'running',
-    error: r.error ? preview(r.error, 2, 200) : null, href: `/tasks/${r.task_id}/runs/${r.id}`,
-  };
-}
-
-function huntRun(r: HuntRun): RecurringRun {
-  return {
-    id: r.id, at: r.startedAt, finishedAt: r.finishedAt,
-    status: r.status === 'done' ? 'ok' : r.status,
-    error: r.error ? preview(r.error, 2, 200) : null, href: `hunt-run:${r.id}`,
-  };
-}
-
-const ils = (n: number) => `₪${Math.round(n).toLocaleString('en-US')}`;
-
-/** Best so far: the lowest complete price (price trackers) or the newest match (listings). */
-export function huntBest(h: Hunt): { best: string | null; bestUrl: string | null; detail: string | null } {
-  if (h.kind === 'price') {
-    const p = db.prepare(`SELECT total, currency, airline, route, depart_date, return_date, url, seen_at FROM hunt_prices
-      WHERE hunt_id = ? AND complete = 1 ORDER BY total, seen_at DESC LIMIT 1`).get(h.id) as
-      { total: number; currency: string; airline: string | null; route: string | null; depart_date: string | null; return_date: string | null; url: string | null; seen_at: number } | undefined;
-    if (!p) return { best: null, bestUrl: null, detail: 'no complete price yet' };
-    const latest = db.prepare(`SELECT MIN(total) AS t FROM hunt_prices WHERE hunt_id = ? AND complete = 1
-      AND run_id = (SELECT MAX(run_id) FROM hunt_prices WHERE hunt_id = ? AND complete = 1)`).get(h.id, h.id) as { t: number | null };
-    const money = p.currency === 'ILS' ? ils(p.total) : `${Math.round(p.total)} ${p.currency}`;
-    const what = [p.airline, p.route, p.depart_date && `${p.depart_date}${p.return_date ? ` → ${p.return_date}` : ''}`].filter(Boolean).join(' · ');
-    const last = latest.t !== null && latest.t !== p.total ? `latest ${p.currency === 'ILS' ? ils(latest.t) : Math.round(latest.t)}` : null;
-    return { best: `${money} lowest`, bestUrl: p.url, detail: [what, last].filter(Boolean).join(' — ') || null };
-  }
-  const counts = db.prepare(`SELECT SUM(verdict = 'match') AS m, SUM(verdict = 'maybe') AS y, COUNT(*) AS n FROM hunt_listings WHERE hunt_id = ?`).get(h.id) as { m: number | null; y: number | null; n: number };
-  const match = db.prepare(`SELECT title, price, location, url FROM hunt_listings WHERE hunt_id = ? AND verdict IN ('match','maybe')
-    ORDER BY verdict = 'match' DESC, last_run_id DESC, id DESC LIMIT 1`).get(h.id) as { title: string | null; price: string | null; location: string | null; url: string } | undefined;
-  const tally = `${counts.m ?? 0} match · ${counts.y ?? 0} maybe · ${counts.n} seen`;
-  if (!match) return { best: counts.n ? 'no match yet' : null, bestUrl: null, detail: counts.n ? tally : 'nothing seen yet' };
-  return { best: [match.title, match.price].filter(Boolean).join(' — ') || match.url, bestUrl: match.url, detail: [match.location, tally].filter(Boolean).join(' · ') };
-}
-
-function harelLastRun(): RecurringRun | null {
-  const at = loadSnapshots().map((s) => Date.parse(s.fetchedAt)).filter(Number.isFinite).sort((a, b) => b - a)[0];
-  return at ? { id: 0, at, finishedAt: at, status: 'ok', error: null, href: null } : null;
-}
-
-const huntCronId = (j: CronJob) => Number(j.endpoint?.match(/^\/hunts\/(\d+)\/run$/)?.[1]) || null;
-
-export function recurringRows(now: number): RecurringRow[] {
-  const jobs = getCronJobs();
-  const hunts = listHunts();
-  const huntJobIds = new Set<number>([
-    ...hunts.map((h) => h.cronJobId).filter((x): x is number => !!x),
-    ...jobs.filter((j) => huntCronId(j)).map((j) => j.id),
-  ]);
-  const runs = lastTaskRuns();
-  const rows: RecurringRow[] = [];
-  for (const j of jobs) {
-    if (!j.schedule?.trim() || huntJobIds.has(j.id)) continue; // placeholders (chat, imports, fridge) and hunts
-    const harel = !j.prompt && j.endpoint === '/harel/report';
-    const r = runs.get(j.id);
-    rows.push({
-      kind: harel ? 'report' : 'task', key: `task:${j.id}`, id: j.id, name: j.name, schedule: j.schedule,
-      scheduleText: describeSchedule(j.schedule), enabled: j.enabled, nextRunAt: j.enabled ? nextRun(j.schedule, now) : null,
-      lastRun: r ? taskRun(r) : harel ? harelLastRun() : null,
-    });
-  }
-  for (const h of hunts) {
-    const job = (h.cronJobId ? jobs.find((j) => j.id === h.cronJobId) : undefined) ?? jobs.find((j) => huntCronId(j) === h.id);
-    const enabled = h.status === 'active' && !!job?.enabled;
-    const last = listHuntRuns(h.id, 1)[0];
-    const runCount = (db.prepare('SELECT COUNT(*) AS n FROM hunt_runs WHERE hunt_id = ?').get(h.id) as { n: number }).n;
-    rows.push({
-      kind: 'hunt', key: `hunt:${h.id}`, id: h.id, name: h.name, schedule: job?.schedule ?? null,
-      scheduleText: describeSchedule(job?.schedule), enabled, nextRunAt: enabled ? nextRun(job?.schedule, now) : null,
-      lastRun: last ? huntRun(last) : null,
-      hunt: { slug: h.slug, status: h.status, huntKind: h.kind, ...huntBest(h), endsAt: h.endsAt, runs: runCount },
-    });
-  }
-  // Enabled first, then by the next run; disabled ones by name.
-  return rows.sort((a, b) => Number(b.enabled) - Number(a.enabled) || (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity) || a.name.localeCompare(b.name));
-}
-
-// --- browser tasks --------------------------------------------------------------------------
-
 export function browserTaskCard(t: RunnerTask): BoardBrowserTask {
   const first = t.prompt.split('\n').map((l) => l.replace(/^#+\s*/, '').trim()).find(Boolean) ?? '';
   return { id: t.id, status: t.status, title: first.length > 120 ? `${first.slice(0, 119)}…` : first, silent: !!t.silent, createdAt: t.createdAt, updatedAt: t.updatedAt };
+}
+
+// --- full replies (the list only has the first 600 chars; what's asked is usually at the end) --
+
+const fullTextCache = new Map<string, { updatedAt: number; text: string | null }>();
+
+async function fullReplies(sessions: RunnerDevSession[], fetchOne: typeof getDevSession): Promise<Map<string, string | null>> {
+  const out = new Map<string, string | null>();
+  const need = sessions.filter((s) => (s.status === 'idle' || s.status === 'failed') && !s.merged);
+  await Promise.all(need.map(async (s) => {
+    const key = String(s.id);
+    const hit = fullTextCache.get(key);
+    if (hit && hit.updatedAt === s.updatedAt) return void out.set(key, hit.text);
+    if (!s.lastText || s.lastText.length < 590) {
+      fullTextCache.set(key, { updatedAt: s.updatedAt, text: s.lastText });
+      return void out.set(key, s.lastText);
+    }
+    try {
+      const d = await fetchOne(key);
+      const text = typeof d?.lastText === 'string' ? d.lastText : s.lastText;
+      fullTextCache.set(key, { updatedAt: s.updatedAt, text });
+      out.set(key, text);
+    } catch {
+      out.set(key, s.lastText);
+    }
+  }));
+  return out;
 }
 
 // --- all together ---------------------------------------------------------------------------
@@ -359,6 +365,7 @@ export function browserTaskCard(t: RunnerTask): BoardBrowserTask {
 export interface BoardDeps {
   now?: number;
   devSessions?: typeof listDevSessions;
+  devSession?: typeof getDevSession;
   browserTasks?: typeof activeBrowserTasks;
   runnerConfigured?: () => boolean;
 }
@@ -373,13 +380,14 @@ export async function buildBoard(deps: BoardDeps = {}): Promise<Board> {
     configured ? (deps.devSessions ?? listDevSessions)(24 * 7) : Promise.reject(new Error(notConfigured)),
     configured ? (deps.browserTasks ?? activeBrowserTasks)() : Promise.reject(new Error(notConfigured)),
   ]);
-  const recurring = recurringRows(now);
+  let sessions: Board['sessions'];
+  if (dev.status === 'fulfilled') {
+    const texts = await fullReplies(dev.value.sessions, deps.devSession ?? getDevSession);
+    sessions = { available: true, error: null, items: sessionCards(dev.value.sessions, dev.value.otherSessions ?? [], now, texts) };
+  } else sessions = { available: false, error: errText(dev.reason), items: [] };
   return {
     now,
-    sessions: dev.status === 'fulfilled'
-      ? { available: true, error: null, items: sessionCards(dev.value.sessions, dev.value.otherSessions ?? [], now) }
-      : { available: false, error: errText(dev.reason), items: [] },
-    recurring,
+    sessions,
     browser: tasks.status === 'fulfilled'
       ? { available: true, error: null, tasks: tasks.value.map(browserTaskCard) }
       : { available: false, error: errText(tasks.reason), tasks: [] },

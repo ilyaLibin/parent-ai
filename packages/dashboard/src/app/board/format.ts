@@ -36,35 +36,41 @@ export function rel(t: number, now = Date.now()): string {
 }
 
 export const COLUMN_META: Record<Column, { label: string; short: string; empty: string }> = {
+  needs: { label: 'Needs you', short: 'Needs you', empty: 'Nothing needs you' },
+  running: { label: 'In progress', short: 'Running', empty: 'Nothing running' },
+  waiting: { label: 'Waiting', short: 'Waiting', empty: 'Nothing waiting on a limit' },
   queued: { label: 'Queued', short: 'Queued', empty: 'Nothing waiting to start' },
   tonight: { label: 'Tonight', short: 'Tonight', empty: 'No night sessions' },
-  running: { label: 'In progress', short: 'Running', empty: 'Nothing running' },
-  waiting: { label: 'Waiting for you', short: 'For you', empty: 'Nothing needs you' },
-  done: { label: 'Merged · done', short: 'Done', empty: 'Nothing merged this week' },
-  failed: { label: 'Failed · stopped', short: 'Failed', empty: 'No failures' },
+  done: { label: 'Done', short: 'Done', empty: 'Nothing finished this week' },
 };
 
-export const COLUMNS: Column[] = ['waiting', 'running', 'queued', 'tonight', 'done', 'failed'];
+export const COLUMNS: Column[] = ['needs', 'running', 'waiting', 'queued', 'tonight', 'done'];
 
-export const tone = (c: Column) => ({ '--tone': `var(--tone-${c})` }) as React.CSSProperties;
+/** Each column's color variable (globals.css --tone-*). */
+const TONE_VAR: Record<Column, string> = {
+  needs: 'var(--tone-waiting)', running: 'var(--tone-running)', waiting: 'var(--tone-limit)',
+  queued: 'var(--tone-queued)', tonight: 'var(--tone-tonight)', done: 'var(--tone-done)',
+};
+export const tone = (c: Column | 'failed') => ({ '--tone': c === 'failed' ? 'var(--tone-failed)' : TONE_VAR[c] }) as React.CSSProperties;
 
 export const REASON_LABEL: Record<Exclude<Reason, null>, string> = {
-  replied: 'replied',
+  question: 'question',
+  approval: 'approval',
+  decision: 'decision',
+  failed: 'failed',
+  permission: 'permission?',
   'usage-limit': 'usage limit',
-  'needs-approval': 'needs approval?',
   stuck: 'stuck',
   night: 'night',
   merged: 'merged',
+  'reported-done': 'done',
+  archived: 'archived',
   stopped: 'stopped',
-  interrupted: 'interrupted',
-  error: 'failed',
 };
 
 export const BROWSER_STATUS: Record<string, { label: string; col: Column }> = {
   running: { label: 'working', col: 'running' },
   queued: { label: 'queued', col: 'queued' },
-  waiting_user: { label: 'asked you', col: 'waiting' },
-  waiting_login: { label: 'needs login', col: 'waiting' },
+  waiting_user: { label: 'asked you', col: 'needs' },
+  waiting_login: { label: 'needs login', col: 'needs' },
 };
-
-export const RUN_TONE: Record<string, Column> = { ok: 'done', failed: 'failed', running: 'running', skipped: 'waiting' };
