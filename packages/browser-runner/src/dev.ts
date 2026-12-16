@@ -293,7 +293,17 @@ export type Git = (args: string[], cwd: string) => string;
 
 export const realGit: Git = (args, cwd) => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 120_000 });
 
+/** Session numbers merged into main, from the merge commits' subjects ("Merge mcp/session-13: …"). */
+export function mergedSessionNumbers(log: string): Set<number> {
+  const out = new Set<number>();
+  for (const m of log.matchAll(/\bMerge (?:(?:remote-tracking )?branch '?)?(?:origin\/)?mcp\/session-(\d+)\b/gi)) out.add(Number(m[1]));
+  return out;
+}
+
+const MERGED_CACHE_MS = 60_000;
+
 export class DevSessions {
+  private merged: { at: number; ids: Set<number> } | null = null;
   private db: DatabaseSync;
   private cfg: DevConfig;
   private spawner: LineSpawner;
@@ -340,6 +350,26 @@ export class DevSessions {
   list(sinceMs: number): DevSession[] {
     return (this.db.prepare("SELECT * FROM dev_sessions WHERE updated_at >= ? OR status IN ('queued','running') ORDER BY id DESC")
       .all(sinceMs) as unknown as Row[]).map(toSession);
+  }
+
+  /**
+   * Was this session's branch merged into main? Read from origin/main's merge commits in the repo
+   * (cached a minute; a git error = nothing merged). The dashboard's task board puts these in "Done".
+   */
+  isMerged(s: Pick<DevSession, 'branch'>): boolean {
+    const n = s.branch?.match(/^mcp\/session-(\d+)$/)?.[1];
+    if (!n) return false;
+    const now = this.now();
+    if (!this.merged || now - this.merged.at > MERGED_CACHE_MS) {
+      let ids = new Set<number>();
+      try {
+        ids = mergedSessionNumbers(this.git(['log', 'origin/main', '--merges', '--format=%s', '-n', '1000'], this.cfg.repo));
+      } catch {
+        /* no repo / no origin/main: nothing counts as merged */
+      }
+      this.merged = { at: now, ids };
+    }
+    return this.merged.ids.has(Number(n));
   }
 
   private now(): number {

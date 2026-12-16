@@ -17,6 +17,7 @@ import { recipes } from './routes/recipe.routes.js';
 import { fridge } from './routes/fridge.routes.js';
 import { collections } from './routes/collection.routes.js';
 import { hunts } from './routes/hunt.routes.js';
+import { board } from './routes/board.routes.js';
 import { secmon } from './routes/secmon.routes.js';
 
 const app = new Hono();
@@ -54,6 +55,7 @@ app.route('/', recipes);
 app.route('/', fridge);
 app.route('/', collections);
 app.route('/', hunts);
+app.route('/', board);
 app.route('/', secmon);
 
 export { app };

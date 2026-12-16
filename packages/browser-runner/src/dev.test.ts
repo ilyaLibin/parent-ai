@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DevSessions, devArgs, parseUsageLimit, inNightWindow, nextNightStart, fromZoned, LIMIT_MARGIN_MS, LIMIT_FALLBACK_MS, LIMIT_MAX_RESUMES, LIMIT_RESUME_PROMPT, devSystemPrompt, sessionDbFile, worktreeDir, readStreamLine, isStuck, parseParallel, DEV_PARALLEL, STUCK_AFTER_MS, type LineSpawner, type Git } from './dev.ts';
+import { DevSessions, devArgs, parseUsageLimit, inNightWindow, nextNightStart, fromZoned, LIMIT_MARGIN_MS, LIMIT_FALLBACK_MS, LIMIT_MAX_RESUMES, LIMIT_RESUME_PROMPT, devSystemPrompt, sessionDbFile, worktreeDir, readStreamLine, isStuck, parseParallel, mergedSessionNumbers, DEV_PARALLEL, STUCK_AFTER_MS, type LineSpawner, type Git } from './dev.ts';
 import { summarizeTranscript, scanSessions } from './sessions-scan.ts';
 
 const until = async (f: () => boolean) => {
@@ -376,4 +376,34 @@ test('a night session that hits the limit after 04:30 resets waits for the next 
   t = il(0, 1, 17);
   dev.kick();
   assert.equal(runs.length, 2);
+});
+
+test('merged: read from origin/main merge subjects, cached a minute; a git error = not merged', () => {
+  assert.deepEqual([...mergedSessionNumbers([
+    'Merge mcp/session-13: night dev sessions',
+    "Merge branch 'mcp/session-4' into main",
+    'Merge remote-tracking branch origin/mcp/session-7',
+    'Fix mcp/session-9 notes',
+    'Merge mcp/session-130x',
+  ].join('\n'))].sort(), [13, 4, 7].sort());
+  const dir = mkdtempSync(join(tmpdir(), 'dev-'));
+  mkdirSync(join(dir, 'repo', '.git'), { recursive: true });
+  let now = 1_000_000;
+  let logs = 0;
+  let fail = false;
+  const git: Git = (args) => {
+    if (args[0] !== 'log') return '';
+    logs++;
+    if (fail) throw new Error('no origin/main');
+    return 'Merge mcp/session-2: x\n';
+  };
+  const dev = new DevSessions(join(dir, 'dev.db'), { repo: join(dir, 'repo'), dataDir: null, oauthToken: 't', now: () => now }, (() => { throw new Error('no'); }) as unknown as LineSpawner, git);
+  assert.equal(dev.isMerged({ branch: 'mcp/session-2' }), true);
+  assert.equal(dev.isMerged({ branch: 'mcp/session-3' }), false);
+  assert.equal(dev.isMerged({ branch: null }), false);
+  assert.equal(logs, 1);
+  fail = true;
+  now += 61_000;
+  assert.equal(dev.isMerged({ branch: 'mcp/session-2' }), false);
+  assert.equal(logs, 2);
 });
