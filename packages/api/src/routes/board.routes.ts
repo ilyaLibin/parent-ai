@@ -3,7 +3,7 @@ import { buildBoard, archiveSession, unarchiveSession, type BoardDeps } from '..
 import {
   browserRunnerConfigured, getDevSession, messageDevSession, stopDevSession,
 } from '../services/browser-runner.client.js';
-import { accessToken, verifyAccess, type AccessResult } from '../services/cf-access.js';
+import { accessGuard, accessToken, verifyAccess, ACTION_ORIGINS, type AccessResult } from '../services/cf-access.js';
 
 // The dashboard's task board (/board). GETs are read-only and open like the rest of the dashboard.
 // The actions (answer / approve / stop / archive) drive Claude Code with shell access on the Mac,
@@ -11,7 +11,7 @@ import { accessToken, verifyAccess, type AccessResult } from '../services/cf-acc
 // JWT (team keys, the brain app's audience), a same-origin Origin header and a JSON body. Requests
 // straight on the LAN (brain.local, :3333, :3033) have no JWT and are refused.
 
-export const BOARD_ORIGINS = (process.env.BOARD_ALLOWED_ORIGINS || 'https://brain.chia.so').split(',').map((s) => s.trim()).filter(Boolean);
+export const BOARD_ORIGINS = ACTION_ORIGINS;
 
 /** What the owner's "Approve: merge & deploy" button sends. */
 export const PRESETS: Record<string, string> = {
@@ -37,16 +37,7 @@ export function boardRoutes(deps: BoardRouteDeps = {}) {
   const configured = deps.runnerConfigured ?? browserRunnerConfigured;
 
   /** Refuses anything that didn't come through Access from the board page itself. */
-  async function guard(c: Context): Promise<{ email: string | null } | Response> {
-    const auth = await verify(accessToken(c.req.raw.headers));
-    if (!auth.ok) return c.json({ error: `actions need Cloudflare Access (brain.chia.so): ${auth.reason}` }, 401);
-    const origin = c.req.header('origin');
-    if (!origin || !origins.includes(origin)) return c.json({ error: 'cross-origin request refused' }, 403);
-    const site = c.req.header('sec-fetch-site');
-    if (site && site !== 'same-origin') return c.json({ error: 'cross-site request refused' }, 403);
-    if (!/^application\/json\b/i.test(c.req.header('content-type') ?? '')) return c.json({ error: 'JSON body required' }, 415);
-    return { email: auth.identity.email };
-  }
+  const guard = accessGuard({ verify, origins });
 
   async function body(c: Context): Promise<Record<string, unknown>> {
     try {

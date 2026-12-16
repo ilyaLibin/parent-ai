@@ -111,3 +111,31 @@ export function verifyAccess(token: string | null | undefined): Promise<AccessRe
   defaultVerifier ??= accessVerifier({ teamDomain: CF_TEAM_DOMAIN, aud: CF_ACCESS_AUD, fetchKeys: teamKeysFetcher(CF_TEAM_DOMAIN) });
   return defaultVerifier(token);
 }
+
+/** The dashboard's public origin(s): actions are accepted only from pages served there. */
+export const ACTION_ORIGINS = (process.env.BOARD_ALLOWED_ORIGINS || 'https://brain.chia.so').split(',').map((s) => s.trim()).filter(Boolean);
+
+interface GuardContext {
+  req: { raw: { headers: Headers }; header(name: string): string | undefined };
+  json(body: unknown, status?: number): Response;
+}
+
+/**
+ * For dashboard actions that do things (board actions, run retries): a valid Access JWT, an
+ * Origin from `origins`, no cross-site Sec-Fetch-Site, and a JSON body. Returns the caller's
+ * email, or the refusal response (401 / 403 / 415).
+ */
+export function accessGuard(opts: { verify?: (token: string | null | undefined) => Promise<AccessResult>; origins?: string[] } = {}) {
+  const verify = opts.verify ?? verifyAccess;
+  const origins = opts.origins ?? ACTION_ORIGINS;
+  return async (c: GuardContext): Promise<{ email: string | null } | Response> => {
+    const auth = await verify(accessToken(c.req.raw.headers));
+    if (!auth.ok) return c.json({ error: `actions need Cloudflare Access (brain.chia.so): ${auth.reason}` }, 401);
+    const origin = c.req.header('origin');
+    if (!origin || !origins.includes(origin)) return c.json({ error: 'cross-origin request refused' }, 403);
+    const site = c.req.header('sec-fetch-site');
+    if (site && site !== 'same-origin') return c.json({ error: 'cross-site request refused' }, 403);
+    if (!/^application\/json\b/i.test(c.req.header('content-type') ?? '')) return c.json({ error: 'JSON body required' }, 415);
+    return { email: auth.identity.email };
+  };
+}

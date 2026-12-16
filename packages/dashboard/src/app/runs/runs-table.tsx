@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { FridgeAudio, FRIDGE_TASK } from '../components/fridge-audio';
+import { RetryButton, RetryLinks, type RetryInfo } from '../components/retry-button';
 
 const PRICE_PER_M: Record<string, { input: number; output: number }> = {
   haiku: { input: 0.80, output: 4.00 },
@@ -32,6 +33,9 @@ interface TaskRun {
   model: string | null;
   token_usage_json: string | null;
   prompt: string | null;
+  retry_of?: number | null;
+  retried_by?: number | null;
+  retry?: RetryInfo;
 }
 
 interface Task {
@@ -71,6 +75,13 @@ export function RunsTable({ runs, taskMap, showTask = true, audio = false }: { r
           {runs.map((run) => {
             const task = taskMap?.get(run.task_id);
             const tokens = run.token_usage_json ? JSON.parse(run.token_usage_json) : null;
+            // On a phone the status column is off-screen: show the failure and Retry in the first column.
+            const mobileFail = run.success === 0 && (
+              <div className="sm:hidden mt-1 flex items-center gap-2 font-normal" dir="ltr">
+                <span className="text-error text-xs">fail</span>
+                {run.retry?.retryable && <RetryButton runId={run.id} taskId={run.task_id} info={run.retry} compact />}
+              </div>
+            );
             return (
               <tr
                 key={run.id}
@@ -80,10 +91,13 @@ export function RunsTable({ runs, taskMap, showTask = true, audio = false }: { r
                 {showTask && (
                   <td className="py-3 px-4 font-bold text-accent">
                     {task?.name || `#${run.task_id}`}
+                    {mobileFail}
                   </td>
                 )}
                 <td className="py-3 px-4 text-fg-secondary max-w-xs" title={run.prompt || undefined} dir="auto">
                   <div className="truncate">{run.prompt ? run.prompt.split('\n')[0].slice(0, 80) : '-'}</div>
+                  {!showTask && mobileFail}
+                  <RetryLinks taskId={run.task_id} retryOf={run.retry_of ?? null} retriedBy={run.retried_by ?? null} at={run.retry?.at ?? null} />
                   {(audio || task?.name === FRIDGE_TASK) && <FridgeAudio runId={run.id} compact />}
                 </td>
                 <td className="py-3 px-4 text-fg-secondary">{formatTime(run.started_at)}</td>
@@ -92,7 +106,10 @@ export function RunsTable({ runs, taskMap, showTask = true, audio = false }: { r
                   {run.success === 1 ? (
                     <span className="text-success">ok</span>
                   ) : run.success === 0 ? (
-                    <span className="text-error" title={run.error || undefined}>fail</span>
+                    <span className="inline-flex items-center gap-2 flex-wrap">
+                      <span className="text-error" title={run.error || undefined}>fail</span>
+                      {run.retry?.retryable && <RetryButton runId={run.id} taskId={run.task_id} info={run.retry} compact />}
+                    </span>
                   ) : (
                     <span className="text-warning animate-pulse">running</span>
                   )}

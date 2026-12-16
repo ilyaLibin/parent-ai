@@ -113,7 +113,10 @@ function mergeItem(existingId: number, it: AnalyzedItem): Item | null {
   });
 }
 
-export async function ingestReel(url: string, opts: { hint?: string | null; force?: boolean } = {}): Promise<IngestResult> {
+export async function ingestReel(
+  url: string,
+  opts: { hint?: string | null; force?: boolean; retryOf?: number; onRun?: (runId: number) => void } = {},
+): Promise<IngestResult> {
   if (!browserRunnerConfigured()) throw new CollectError('analyzer_unavailable');
   const hint = opts.hint?.trim() || null;
   const cleanUrl = stripQuery(url);
@@ -122,7 +125,8 @@ export async function ingestReel(url: string, opts: { hint?: string | null; forc
 
   const steps: { type: 'text'; content: string }[] = [];
   let tokens = { input_tokens: 0, output_tokens: 0 };
-  const runId = createTaskRun({ task_id: taskId(), started_at: Date.now(), model: `claude (subscription) + ${GEMINI_MODEL} transcript`, prompt: `collect ${cleanUrl}${hint ? ` — ${hint}` : ''}` });
+  const runId = createTaskRun({ task_id: taskId(), started_at: Date.now(), model: `claude (subscription) + ${GEMINI_MODEL} transcript`, prompt: `collect ${cleanUrl}${hint ? ` — ${hint}` : ''}`, retry_of: opts.retryOf });
+  opts.onRun?.(runId);
   let jobId: string | null = null;
   try {
     const meta = await fetcherMetadata(url);

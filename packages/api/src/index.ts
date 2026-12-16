@@ -17,7 +17,7 @@ async function main() {
 
   // A dev session's private api (scripts/sandbox-api.sh): no background jobs that reach the outside world.
   if (process.env.SANDBOX === '1') {
-    console.log('SANDBOX=1: fridge warm-up, Harel keep-alive and the hunt watcher are off');
+    console.log('SANDBOX=1: fridge warm-up, Harel keep-alive, the hunt watcher and automatic run retries are off');
     return;
   }
 
@@ -35,6 +35,10 @@ async function main() {
   startHuntWatcher();
 
   // Security monitor (host LaunchAgents): one Telegram alert if its heartbeat stops for >2 h.
+  // Task runs that failed on Claude's usage limit: retried once it has reset.
+  const { startRetryWatcher } = await import('./services/run-retry.js');
+  startRetryWatcher();
+
   const { startSecmonDeadman } = await import('./services/secmon.service.js');
   startSecmonDeadman();
 }

@@ -140,10 +140,15 @@ export async function runGenericAgent(opts: {
   image?: { data: string; mediaType: string };
   audio?: { data: string; mediaType: string };
   chatId?: string;
+  /** A dashboard retry: the failed run this one re-runs. */
+  retryOf?: number;
+  /** Called with the new run's id as soon as it exists (the retry endpoint answers with it). */
+  onRun?: (runId: number) => void;
 }): Promise<AgentResult> {
   const startedAt = Date.now();
 
-  const runId = createTaskRun({ task_id: opts.taskId, started_at: startedAt, model: GEMINI_MODEL, prompt: opts.prompt });
+  const runId = createTaskRun({ task_id: opts.taskId, started_at: startedAt, model: GEMINI_MODEL, prompt: opts.prompt, retry_of: opts.retryOf });
+  opts.onRun?.(runId);
 
   const steps: StepEntry[] = [];
   const tokenUsage = { input_tokens: 0, output_tokens: 0 };

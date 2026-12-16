@@ -1,6 +1,8 @@
 import { Hono } from 'hono';
 import { getCronJob, getCronJobs, createCronJob, getTaskRuns, getTaskRun, getTaskRunStats } from '@parent-ai/shared';
 import { runGenericAgent } from '../agents/generic.agent.js';
+import { retryInfo } from '../services/run-retry.js';
+import type { TaskRun } from '@parent-ai/shared';
 
 const task = new Hono();
 
@@ -66,11 +68,19 @@ task.post('/task/:id/execute', async (c) => {
   return c.json(result);
 });
 
+/** Adds `retry: { retryable, why, at }` (dashboard's Retry button and "will retry at"). */
+function withRetry<T extends TaskRun>(runs: T[]): (T & { retry: ReturnType<typeof retryInfo> })[] {
+  const jobs = new Map<number, ReturnType<typeof getCronJob>>();
+  return runs.map((r) => {
+    if (!jobs.has(r.task_id)) jobs.set(r.task_id, getCronJob(r.task_id));
+    return { ...r, retry: retryInfo(r, jobs.get(r.task_id)) };
+  });
+}
+
 task.get('/task-runs', (c) => {
   const taskId = c.req.query('taskId') ? Number(c.req.query('taskId')) : undefined;
   const limit = c.req.query('limit') ? Number(c.req.query('limit')) : 50;
-  const runs = getTaskRuns(taskId, limit);
-  return c.json(runs);
+  return c.json(withRetry(getTaskRuns(taskId, limit)));
 });
 
 task.get('/task-runs/stats', (c) => {
@@ -83,7 +93,7 @@ task.get('/task-runs/:id', (c) => {
   const id = Number(c.req.param('id'));
   const run = getTaskRun(id);
   if (!run) return c.json({ error: 'Run not found' }, 404);
-  return c.json(run);
+  return c.json(withRetry([run])[0]);
 });
 
 export { task };

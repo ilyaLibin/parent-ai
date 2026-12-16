@@ -1,6 +1,8 @@
 import { RunDetail } from './run-detail';
 import { PageHeader } from '../../../../components/page-header';
 import { FridgeAudio, FRIDGE_TASK } from '../../../../components/fridge-audio';
+import { RetryButton, RetryLinks, type RetryInfo } from '../../../../components/retry-button';
+import { AutoRefresh } from '../../../../components/auto-refresh';
 
 const API_URL = process.env.API_URL || 'http://localhost:3033';
 
@@ -23,6 +25,9 @@ interface TaskRun {
   model: string | null;
   token_usage_json: string | null;
   prompt: string | null;
+  retry_of?: number | null;
+  retried_by?: number | null;
+  retry?: RetryInfo;
 }
 
 async function getTask(id: string): Promise<Task | null> {
@@ -78,6 +83,7 @@ export default async function RunDetailPage({ params }: { params: Promise<{ id: 
   return (
     <div>
       <PageHeader title={`Run #${run.id}`} backHref={`/tasks/${id}/runs`} />
+      <AutoRefresh active={run.success === null} />
 
       <div className="flex flex-wrap gap-4 mb-6 text-sm card-raised rounded-lg px-4 py-3">
         <div>
@@ -90,6 +96,7 @@ export default async function RunDetailPage({ params }: { params: Promise<{ id: 
             <span className="text-warning font-medium">running</span>
           )}
         </div>
+        <RetryLinks taskId={run.task_id} retryOf={run.retry_of ?? null} retriedBy={run.retried_by ?? null} at={run.retry?.at ?? null} />
         <div>
           <span className="text-fg-muted text-xs uppercase tracking-wider">model </span>
           <span>{run.model || '-'}</span>
@@ -119,6 +126,12 @@ export default async function RunDetailPage({ params }: { params: Promise<{ id: 
       {run.error && (
         <div className="bg-error/10 border border-error/20 rounded-lg p-3 mb-6 text-sm text-error">
           {run.error}
+        </div>
+      )}
+
+      {run.retry?.retryable && (
+        <div className="mb-6">
+          <RetryButton runId={run.id} taskId={run.task_id} info={run.retry} />
         </div>
       )}
 

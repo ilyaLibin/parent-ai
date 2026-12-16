@@ -180,6 +180,8 @@ A single generic agent executes any task defined with a prompt in the dashboard 
 
 **Security monitor** (`packages/secmon`, host LaunchAgents `so.chia.secmon` every 5 min + `so.chia.secmon.actions`, optional root LaunchDaemon `so.chia.secmon.root`; api `routes/secmon.routes.ts` + `services/secmon.service.ts`, bot `features/secmon.ts` + `secmon-sign.ts`): stdlib Python, no LLM. Alerts straight to Telegram only when something needs action: unknown device (by MAC from ARP/NDP, baseline/candidates in `~/.secmon/config.json`) touching a service, any outside access 01:00–06:00 Israel time, SSH login not from an `ssh: true` device, SSH/sudo spikes, new LAN listener, new/changed LaunchAgents/Daemons, `authorized_keys`/sshd config changes, credential files turning group/world-readable, per-device volume spikes. Sources: the root helper's tcpdump SYN log (`/var/log/secmon/syn.log`), nginx's extra `secmon.log` (Cloudflare IP/Access email, only trusted from loopback), `[mcp-access]` lines in the mcp container, `who`/`last`, `log show`, `netstat`/`lsof`. Buttons `sm:<act>:<token>`: the bot (owner chat + user only) signs them (HMAC, key = sha256("secmon:"+bot token)) → `POST /secmon/action` → `<data>/secmon/inbox/` → the actions loop verifies signature + per-alert token. Block = pf table in anchor `com.apple/secmon` via the root helper's spool (`~/.secmon/spool`), 24 h, never the Mac/gateway/baseline without a second tap. Dead-man: the api sends ONE alert when `<data>/secmon/heartbeat.json` is >2 h old (not when paused/disabled). `/secmon` in the bot = status + pause/resume. Details: `packages/secmon/README.md`.
 
+**Run retries** (`services/run-retry.ts`, `routes/run-retry.routes.ts`, dashboard `components/retry-button.tsx`): failed runs have a Retry button on the run page and in the runs lists. `POST /task-runs/:id/retry` re-runs the same inputs as a new `task_runs` row (`retry_of` → the failed run, which gets `retried_by`) and answers with the new run id at once; the page goes there and refreshes while it runs. Retryable: `collection-import` (`collect <url>[ — hint]` → `ingestReel`; a recipe verdict goes on to the recipe importer, like the bot), `recipe-import` (`import <url>`), and any task with a prompt (the generic agent with the run's prompt). Not retryable: `telegram-chat` (photo/voice and chat context aren't stored, nobody waits for the reply) and `fridge-talk` (a live spoken turn). Hunts and browser tasks have no runs in the dashboard (hunts: the bot's "חפש שוב עכשיו"; browser tasks: reply to their message). Like the board's actions, the POST needs Cloudflare Access (`accessGuard` in `cf-access.ts`: JWT + same Origin + JSON); `GET /actions/access` tells the page, which shows the button disabled with a note on the LAN. A run that fails with Claude's usage-limit error (in its error, result or last steps; shared `usage-limit.ts`, a copy of the runner's parser) gets `retry_at` = reset + 2 min and is retried once automatically by the api (every 60 s, not in SANDBOX), at most 3 retries in a row; the run shows "will retry at HH:MM".
+
 **Standing instructions**: the knowledge entry `system_prompt` is injected into every run; `saveKnowledge` may only append to it (the new content must contain the old) — rewriting or removing rules is done in the dashboard.
 
 **Ad-hoc agent** (`POST /agent/run`): Takes `{ prompt?, image?, audio? }`. Used by the Telegram bot for free-text chat, photos, and voice messages — every message goes through the full agent with all tools. Both `image` and `audio` (base64 + mediaType) are passed directly to Gemini as `inlineData` parts alongside the prompt/caption — Gemini transcribes/understands audio natively, no separate STT step.
@@ -228,6 +230,8 @@ Markdown documents stored in the `knowledge` DB table. Seeded from `packages/sha
 | DELETE | /cron-jobs/:id | Delete task |
 | POST | /cron-jobs/ai | AI-translate free text → cron expression |
 | POST | /task/:id/execute | Execute task via generic agent |
+| POST | /task-runs/:id/retry | Re-run a failed run as a new linked run (Cloudflare Access JWT + same-origin JSON only) |
+| GET | /actions/access | Whether this request came through Cloudflare Access (dashboard action buttons) |
 | GET | /task-runs | List runs (?taskId=, ?limit=) |
 | GET | /task-runs/:id | Single run with full steps |
 | GET | /knowledge | List knowledge entries |
@@ -282,7 +286,7 @@ Markdown documents stored in the `knowledge` DB table. Seeded from `packages/sha
 - `connection_log` — WhatsApp connection state tracking
 - `cron_jobs` — Task definitions (schedule, prompt, model, enabled)
 - `knowledge` — Knowledge base documents (name, content)
-- `task_runs` — Agent execution history (steps_json, token_usage, success/error)
+- `task_runs` — Agent execution history (steps_json, token_usage, success/error; retry_of / retried_by / retry_at for retries)
 - `action_items` — Extracted action items from messages
 - `recipes`, `recipe_tags`, `recipes_fts` — Recipes imported from reels (FTS5 over title, summary, ingredient names, tags)
 - `recipe_pending` — Reel imports waiting for a renewed burner login
