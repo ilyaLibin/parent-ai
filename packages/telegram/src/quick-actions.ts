@@ -30,6 +30,7 @@ const OTHER_COMMANDS = [
   { command: 'hunts', description: '🔎 חיפושים שבועיים (מחסן עצים, טיסות…)' },
   { command: 'summary', description: '💬 סיכום כל הקבוצות' },
   { command: 'status', description: '🩺 מצב המערכת' },
+  { command: 'secmon', description: '🛡 ניטור אבטחה (מצב, השהיה)' },
   { command: 'groups', description: '👥 קבוצות במעקב' },
 ];
 

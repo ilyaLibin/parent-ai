@@ -15,6 +15,16 @@ function secretMatches(given: string, secret: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/** One line per call for the host security monitor (packages/secmon reads it via `docker logs`). Never the path. */
+export function accessLine(ok: boolean, cfIp: string | undefined): string {
+  const ip = (cfIp ?? '').replace(/[^0-9a-fA-F.:]/g, '').slice(0, 45) || '-';
+  return `[mcp-access] ok=${ok ? 1 : 0} cf=${ip}`;
+}
+
+function logAccess(ok: boolean, cfIp: string | undefined): void {
+  console.log(accessLine(ok, cfIp));
+}
+
 export function startHttp(): void {
   const secret = process.env.MCP_SECRET || '';
   if (secret.length < MIN_SECRET_LENGTH) {
@@ -28,7 +38,9 @@ export function startHttp(): void {
 
   // Stateless: a fresh server + transport per request, no session ids to track.
   app.all('/mcp/:secret', async (c) => {
-    if (!secretMatches(c.req.param('secret'), secret)) return c.notFound();
+    const ok = secretMatches(c.req.param('secret'), secret);
+    logAccess(ok, c.req.header('cf-connecting-ip'));
+    if (!ok) return c.notFound();
     // No sessions, so no standalone SSE stream (GET) or session termination (DELETE).
     if (c.req.method !== 'POST') return c.body(null, 405, { Allow: 'POST' });
 

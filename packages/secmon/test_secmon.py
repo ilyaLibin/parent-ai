@@ -429,6 +429,10 @@ class ActionTests(Base):
 
 
 class ParseTests(unittest.TestCase):
+    def test_spoofed_cf_header_from_lan_is_not_tunnel(self):
+        e = secmon.parse_nginx_line('1.0\t192.168.1.250\t8.8.8.8\tme@x.com\tbrain.local\t443\tGET\t/\t200\tcurl')
+        self.assertEqual((e['via'], e['ip']), ('nginx', '192.168.1.250'))
+
     def test_syn_ipv6(self):
         e = secmon.parse_syn_line('1765900001.123456 22:99:a5:a9:26:da > da:d3:5d:3c:08:3b, ethertype IPv6 (0x86dd), length 74: '
                                   'fe80::80f:82b0:515c:e386.55001 > fe80::18f2:b0a1:184b:6962.22: Flags [S], seq 1, win 65535, length 0')

@@ -9,6 +9,7 @@ import { igLoginFeature } from './features/ig-login.js';
 import { browserFeature, startBrowserEvents } from './features/browser.js';
 import { quickFeature } from './features/quick.js';
 import { huntFeature } from './features/hunt.js';
+import { secmonFeature } from './features/secmon.js';
 import { botCommands } from './quick-actions.js';
 import { startPendingReels } from './features/pending.js';
 
@@ -23,6 +24,9 @@ export const bot = new Bot(token);
 bot.use(summaryFeature);
 bot.use(statusFeature);
 bot.use(checklistFeature);
+
+// Security monitor: alert buttons (sm:…) and /secmon
+bot.use(secmonFeature);
 
 // Hunts (weekly searches): replies to their digests become instructions for the next run
 bot.use(huntFeature);

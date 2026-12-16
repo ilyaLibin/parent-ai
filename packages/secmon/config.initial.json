@@ -1,0 +1,14 @@
+{
+  "baseline": [
+    {"name": "מקרר (ESP32, esp32s3-D209E4)", "macs": ["ac:27:6e:d2:09:e4"], "ips": ["192.168.1.242"], "ssh": false}
+  ],
+  "candidates": [
+    {"name": "MacBook? (Mac-2.lan)", "macs": ["ae:92:15:30:cf:1c"], "ips": ["192.168.1.206"],
+     "note": "Chrome on macOS, most dashboard use, SSH logins Sep–Dec 12 (fe80::18f5:…), curl to the fridge"},
+    {"name": "MacBook? (Mac.lan)", "macs": ["22:99:a5:a9:26:da"], "ips": ["192.168.1.173"],
+     "note": "Chrome on macOS, SSH login Dec 14 (fe80::80f:…), dashboard Dec 3–4. Maybe the same MacBook with a rotating private Wi-Fi address"},
+    {"name": "iPhone? (iPhone-2.lan)", "macs": [], "ips": ["192.168.1.170"],
+     "note": "Brave on iOS — same browser as the brain.chia.so visits. MAC not in the ARP table when installed"}
+  ],
+  "allowed_access_emails": []
+}

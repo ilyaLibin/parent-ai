@@ -324,7 +324,7 @@ def parse_nginx_line(line):
     email = f[3] if f[3] != '-' else ''
     ev = {'ts': ts, 'ip': norm_ip(f[1]), 'port': int(f[5]) if f[5].isdigit() else 443, 'host': f[4],
           'method': f[6], 'uri': f[7][:120], 'status': f[8], 'ua': (f[9] if len(f) > 9 else '')[:160], 'via': 'nginx'}
-    if cf_ip:  # came in through the Cloudflare tunnel (cloudflared -> 127.0.0.1)
+    if cf_ip and ev['ip'] in ('127.0.0.1', '::1'):  # through the Cloudflare tunnel (cloudflared -> 127.0.0.1); a LAN client's own CF header is ignored
         ev.update({'via': 'tunnel', 'ip': norm_ip(cf_ip), 'email': email})
     return ev
 
