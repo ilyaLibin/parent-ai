@@ -109,3 +109,14 @@ export async function activeBrowserTasks(timeoutMs = 8_000): Promise<RunnerTask[
   const { tasks } = (await (await ok(await call('/tasks?active=1', { timeoutMs }))).json()) as { tasks: RunnerTask[] };
   return tasks;
 }
+
+/** Continue a dev session (same Claude session and worktree), like the MCP's message_claude_session. */
+export async function messageDevSession(id: number, text: string, timeoutMs = 15_000): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await call(`/dev-sessions/${id}/messages`, { method: 'POST', body: { text }, timeoutMs });
+  return { status: res.status, body: (await res.json().catch(() => ({}))) as Record<string, unknown> };
+}
+
+export async function stopDevSession(id: number, timeoutMs = 15_000): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await call(`/dev-sessions/${id}/stop`, { method: 'POST', body: {}, timeoutMs });
+  return { status: res.status, body: (await res.json().catch(() => ({}))) as Record<string, unknown> };
+}

@@ -49,6 +49,7 @@
   --tone-waiting: #d97706;
   --tone-done: #059669;
   --tone-failed: #dc2626;
+  --tone-limit: #c026d3;
 }
 
 .dark {
@@ -75,6 +76,7 @@
   --tone-waiting: #fbbf24;
   --tone-done: #34d399;
   --tone-failed: #f87171;
+  --tone-limit: #e879f9;
 }
 
 /* Task board: a tone is a color variable set per element (style={{'--tone': ...}}) */
