@@ -82,7 +82,7 @@ export async function getAnalysis(id: string): Promise<AnalysisJob> {
 
 export interface RunnerActivity { at: number; kind: string; text: string }
 export interface RunnerDevSession {
-  id: number; sessionId: string; title: string; prompt: string; status: string; stuck: boolean; merged?: boolean;
+  id: number; sessionId: string; title: string; prompt: string; status: string; stuck: boolean; merged?: boolean; workGone?: boolean;
   branch: string | null; lastText: string | null; error: string | null; lastActivityAt: number;
   turns: number; costUsd: number; createdAt: number; updatedAt: number;
   lastActivity?: RunnerActivity | null; activity?: RunnerActivity[];

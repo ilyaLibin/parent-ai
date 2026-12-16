@@ -4,7 +4,7 @@ export type Column = 'needs' | 'running' | 'waiting' | 'queued' | 'tonight' | 'd
 export type Reason =
   | 'question' | 'approval' | 'decision' | 'failed' | 'permission'
   | 'usage-limit' | 'stuck' | 'night'
-  | 'merged' | 'reported-done' | 'archived' | 'stopped'
+  | 'merged' | 'reported-done' | 'archived' | 'stopped' | 'cleaned-up'
   | null;
 
 export interface Activity { at: number; kind: string; text: string }

@@ -56,6 +56,9 @@ const SESSIONS: RunnerDevSession[] = [
   dev(11, { status: 'idle', lastText: `${LONG_HEAD.slice(0, 600)}` }),
   dev(12, { status: 'idle', lastText: 'All built and tested on the branch.\n\n**Deploy (when you approve):** merge to main and ./deploy.sh api.' }),
   dev(13, { status: 'idle', lastText: 'Done, report attached.' }),
+  // Worktree and branch deleted on purpose (cleaned up by another session): done, whatever the last reply was.
+  dev(14, { status: 'failed', workGone: true, error: "You've hit your 5-hour limit · resets 10:40pm (Asia/Jerusalem)" }),
+  dev(15, { status: 'idle', workGone: true, lastText: 'Ready. Approve merge + deploy?' }),
 ];
 const FULL: Record<string, string> = { '11': `${LONG_HEAD}\n\nShould I also delete the old hunt rows?` };
 
@@ -111,6 +114,8 @@ test('GET /board: columns — needs you only for questions/approvals/decisions/f
   assert.deepEqual([...col('12'), by['12'].approveMerge], ['needs', 'approval', true]);
   assert.match(by['12'].need!, /^Deploy \(when you approve\): merge to main/, 'no doubled "approve:"');
   assert.deepEqual(col('13'), ['done', 'reported-done']);
+  assert.deepEqual([...col('14'), by['14'].need], ['done', 'cleaned-up', null], 'work deleted: not "needs you"');
+  assert.deepEqual([...col('15'), by['15'].approveMerge], ['done', 'cleaned-up', false], 'nothing left to approve');
   assert.deepEqual([by['12'].canMessage, by['3'].canMessage, by['3'].canStop], [true, false, true]);
   const local = b.sessions.items.filter((s) => s.source === 'local');
   assert.deepEqual(local.map((l) => [l.column, l.reason, l.canMessage]), [['needs', 'permission', false]], 'browser-agent runs are left out');

@@ -407,3 +407,29 @@ test('merged: read from origin/main merge subjects, cached a minute; a git error
   assert.equal(dev.isMerged({ branch: 'mcp/session-2' }), false);
   assert.equal(logs, 2);
 });
+
+test('workGone: worktree folder missing and the branch gone locally and on origin; a git error = not gone', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dev-'));
+  mkdirSync(join(dir, 'repo', '.git'), { recursive: true });
+  mkdirSync(join(dir, 'wt-live'));
+  let now = 1_000_000;
+  let calls = 0;
+  let fail = false;
+  const git: Git = (args) => {
+    if (args[0] !== 'for-each-ref') return '';
+    calls++;
+    if (fail) throw new Error('git broke');
+    return 'refs/heads/main\nrefs/heads/mcp/session-3\nrefs/remotes/origin/mcp/session-4\n';
+  };
+  const dev = new DevSessions(join(dir, 'dev.db'), { repo: join(dir, 'repo'), dataDir: null, oauthToken: 't', now: () => now }, (() => { throw new Error('no'); }) as unknown as LineSpawner, git);
+  const gone = join(dir, 'wt-gone');
+  assert.equal(dev.workGone({ branch: 'mcp/session-8', worktree: gone }), true);
+  assert.equal(dev.workGone({ branch: 'mcp/session-3', worktree: gone }), false, 'local branch kept');
+  assert.equal(dev.workGone({ branch: 'mcp/session-4', worktree: gone }), false, 'pushed branch kept');
+  assert.equal(dev.workGone({ branch: 'mcp/session-8', worktree: join(dir, 'wt-live') }), false, 'worktree still there');
+  assert.equal(dev.workGone({ branch: null, worktree: null }), false, 'never started');
+  assert.equal(calls, 1);
+  fail = true;
+  now += 61_000;
+  assert.equal(dev.workGone({ branch: 'mcp/session-8', worktree: gone }), false);
+});

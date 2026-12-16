@@ -16,7 +16,7 @@ export type Reason =
   | 'question' | 'approval' | 'decision' | 'failed' | 'permission'   // needs you
   | 'usage-limit'                                                     // waiting
   | 'stuck' | 'night'
-  | 'merged' | 'reported-done' | 'archived' | 'stopped'               // done
+  | 'merged' | 'reported-done' | 'archived' | 'stopped' | 'cleaned-up' // done
   | null;
 
 export interface BoardSession {
@@ -181,6 +181,8 @@ function archived(): Map<string, ArchiveRow> {
 
 export function runnerSessionCard(s: RunnerDevSession, now: number, fullText?: string | null, arch?: ArchiveRow): BoardSession {
   const merged = !!s.merged;
+  // Its worktree and branch were deleted (cleaned up on purpose): nothing left to answer or approve.
+  const gone = !merged && !!s.workGone;
   const text = fullText ?? s.lastText;
   let column: Column;
   let reason: Reason = null;
@@ -207,9 +209,9 @@ export function runnerSessionCard(s: RunnerDevSession, now: number, fullText?: s
       }
       break;
     case 'idle': {
-      if (merged) {
+      if (merged || gone) {
         column = 'done';
-        reason = 'merged';
+        reason = merged ? 'merged' : 'cleaned-up';
         break;
       }
       const c = classifyReply(text);
@@ -225,9 +227,9 @@ export function runnerSessionCard(s: RunnerDevSession, now: number, fullText?: s
       break;
     }
     case 'failed': {
-      if (merged) {
+      if (merged || gone) {
         column = 'done';
-        reason = 'merged';
+        reason = merged ? 'merged' : 'cleaned-up';
         break;
       }
       column = 'needs';
@@ -256,7 +258,7 @@ export function runnerSessionCard(s: RunnerDevSession, now: number, fullText?: s
     need = arch!.note ? clip(arch!.note, 120) : null;
     approveMerge = false;
   }
-  const shown = s.status === 'failed' && !merged ? s.error || s.lastText : s.lastText || s.error;
+  const shown = s.status === 'failed' && !merged && !gone ? s.error || s.lastText : s.lastText || s.error;
   return {
     key: String(s.id), id: s.id, source: 'runner', title: s.title, branch: s.branch, project: null, status: s.status,
     column, reason, need, approveMerge, createdAt: s.createdAt, updatedAt: s.updatedAt, lastActivityAt: s.lastActivityAt,
@@ -339,7 +341,7 @@ const fullTextCache = new Map<string, { updatedAt: number; text: string | null }
 
 async function fullReplies(sessions: RunnerDevSession[], fetchOne: typeof getDevSession): Promise<Map<string, string | null>> {
   const out = new Map<string, string | null>();
-  const need = sessions.filter((s) => (s.status === 'idle' || s.status === 'failed') && !s.merged);
+  const need = sessions.filter((s) => (s.status === 'idle' || s.status === 'failed') && !s.merged && !s.workGone);
   await Promise.all(need.map(async (s) => {
     const key = String(s.id);
     const hit = fullTextCache.get(key);

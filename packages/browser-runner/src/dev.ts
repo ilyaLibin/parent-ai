@@ -304,6 +304,7 @@ const MERGED_CACHE_MS = 60_000;
 
 export class DevSessions {
   private merged: { at: number; ids: Set<number> } | null = null;
+  private branches: { at: number; names: Set<string> | null } | null = null;
   private db: DatabaseSync;
   private cfg: DevConfig;
   private spawner: LineSpawner;
@@ -370,6 +371,29 @@ export class DevSessions {
       this.merged = { at: now, ids };
     }
     return this.merged.ids.has(Number(n));
+  }
+
+  /**
+   * Was this session's work deleted (cleaned up by hand or by another session)? Its worktree folder is gone
+   * and its branch exists neither locally nor as origin/<branch>. Branch list cached a minute; a git
+   * error = not gone (never hide a session on a guess). The task board puts these in "Done".
+   */
+  workGone(s: Pick<DevSession, 'branch' | 'worktree'>): boolean {
+    if (!s.branch || !s.worktree || existsSync(s.worktree)) return false;
+    const now = this.now();
+    if (!this.branches || now - this.branches.at > MERGED_CACHE_MS) {
+      let names: Set<string> | null = null;
+      try {
+        names = new Set(this.git(['for-each-ref', '--format=%(refname)', 'refs/heads/', 'refs/remotes/origin/'], this.cfg.repo)
+          .split('\n').map((l) => l.trim()).filter(Boolean));
+      } catch {
+        /* unknown: keep the session as it is */
+      }
+      this.branches = { at: now, names };
+    }
+    const names = this.branches.names;
+    if (!names) return false;
+    return !names.has(`refs/heads/${s.branch}`) && !names.has(`refs/remotes/origin/${s.branch}`);
   }
 
   private now(): number {

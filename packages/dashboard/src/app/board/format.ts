@@ -66,6 +66,7 @@ export const REASON_LABEL: Record<Exclude<Reason, null>, string> = {
   'reported-done': 'done',
   archived: 'archived',
   stopped: 'stopped',
+  'cleaned-up': 'work deleted',
 };
 
 export const BROWSER_STATUS: Record<string, { label: string; col: Column }> = {

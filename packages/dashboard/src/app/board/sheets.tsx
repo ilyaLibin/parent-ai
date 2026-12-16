@@ -161,7 +161,11 @@ export function SessionSheet({ card, now, actions, busy, run, onClose }: { card:
       </div>
     ) : null
   ) : !actions ? (
-    <p className="text-[11px] text-fg-muted text-center">Read-only here — open brain.chia.so to answer, approve or stop.</p>
+    <p className="text-[11px] text-fg-muted text-center">
+      Read-only on the home network —{' '}
+      <a href="https://brain.chia.so/board" className="font-semibold underline underline-offset-2 text-fg-secondary">open brain.chia.so/board</a>{' '}
+      to answer, approve or stop.
+    </p>
   ) : (
     <div className="flex flex-col gap-2.5">
       {(quick.length > 0 || card.canStop || card.column !== 'done' || card.archived) && (
