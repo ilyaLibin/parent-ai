@@ -37,7 +37,16 @@ export interface DevSession {
   activity: Activity[];
   createdAt: number;
   updatedAt: number;
+  /** Runs only in the night window (00:00–04:30 Israel time), to keep the day's usage window fresh. */
+  night: boolean;
+  /** Queued but not before this time (epoch ms): the usage limit's reset. */
+  notBefore: number | null;
+  /** Usage-limit hits in a row (reset when a turn ends normally). */
+  limitHits: number;
+  lastLimitAt: number | null;
 }
+
+export type DevWhen = 'now' | 'night';
 
 export const DEV_TURN_TIMEOUT_MS = 60 * 60_000;
 export const DEV_MAX_TURNS = 300;
@@ -46,12 +55,119 @@ export const DEV_PARALLEL = 4;
 export const STUCK_AFTER_MS = 10 * 60_000;
 const ACTIVITY_KEEP = 40;
 
+// --- Night window (Israel time) ---------------------------------------------------------------
+export const NIGHT_TZ = 'Asia/Jerusalem';
+/** Night sessions start only in [00:00, 04:30) Israel time; one already running finishes its turn. */
+export const NIGHT_START_MIN = 0;
+export const NIGHT_END_MIN = 4 * 60 + 30;
+/** After this many usage-limit hits in a row the session fails instead of waiting again. */
+export const LIMIT_MAX_RESUMES = 8;
+/** Start a little after the announced reset. */
+export const LIMIT_MARGIN_MS = 2 * 60_000;
+/** A limit message whose reset time can't be read: try again after this. */
+export const LIMIT_FALLBACK_MS = 60 * 60_000;
+export const LIMIT_RESUME_PROMPT =
+  'Your previous turn stopped because the usage limit was hit; it has reset now. Continue the task where you left off ' +
+  '(check git status and what you already did first), then end with the usual short report.';
+
+interface Zoned { y: number; mo: number; d: number; h: number; mi: number; wd: number }
+const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+/** Wall-clock parts of an instant in a time zone. */
+export function zoned(t: number, tz = NIGHT_TZ): Zoned {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', weekday: 'short', hourCycle: 'h23',
+  }).formatToParts(new Date(t));
+  const g = (k: string) => parts.find((p) => p.type === k)?.value ?? '';
+  return { y: +g('year'), mo: +g('month'), d: +g('day'), h: +g('hour') % 24, mi: +g('minute'), wd: WEEKDAYS.indexOf(g('weekday').slice(0, 3).toLowerCase()) };
+}
+
+/** The instant of a wall-clock time in a time zone (day/month overflow is fine). */
+export function fromZoned(y: number, mo: number, d: number, h: number, mi: number, tz = NIGHT_TZ): number {
+  const want = Date.UTC(y, mo - 1, d, h, mi);
+  let t = want;
+  for (let i = 0; i < 3; i++) {
+    const z = zoned(t, tz);
+    const diff = want - Date.UTC(z.y, z.mo - 1, z.d, z.h, z.mi);
+    if (!diff) break;
+    t += diff;
+  }
+  return t;
+}
+
+export function inNightWindow(t: number): boolean {
+  const z = zoned(t);
+  const m = z.h * 60 + z.mi;
+  return m >= NIGHT_START_MIN && m < NIGHT_END_MIN;
+}
+
+/** When a night session queued at `t` may start: `t` inside the window, else the next 00:00 Israel time. */
+export function nextNightStart(t: number): number {
+  if (inNightWindow(t)) return t;
+  const z = zoned(t);
+  return fromZoned(z.y, z.mo, z.d + 1, 0, 0);
+}
+
+const validTz = (tz: string) => {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Claude Code's usage-limit error ("You've hit your 5-hour limit · resets 3pm (Asia/Jerusalem)",
+ * "Claude AI usage limit reached|1734567890", "weekly limit · resets Mon 9am", "resets Dec 18, 3:30pm")
+ * → when to resume (reset + margin). null = not a usage-limit message.
+ */
+export function parseUsageLimit(text: string, now: number): number | null {
+  if (!/(?:you'?ve|you have) hit your [^\n]{0,40}limit|usage limit reached|(?:5-hour|weekly|session|opus|usage) limit (?:reached|hit)/i.test(text)) return null;
+  const epoch = text.match(/limit reached\|(\d{10,13})/i);
+  if (epoch) {
+    const n = Number(epoch[1]);
+    return Math.max(now, n < 1e12 ? n * 1000 : n) + LIMIT_MARGIN_MS;
+  }
+  const m = text.match(/resets?\s+(?:at\s+)?([^\n(]*?)\s*(?:\(([^)]+)\))?\s*(?:$|\n|[.·])/im);
+  const when = m?.[1]?.trim().toLowerCase() ?? '';
+  const tm = when.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*$/);
+  if (!tm) return now + LIMIT_FALLBACK_MS;
+  const tz = m?.[2] && validTz(m[2].trim()) ? m[2].trim() : NIGHT_TZ;
+  let h = Number(tm[1]);
+  const mi = Number(tm[2] ?? 0);
+  if (tm[3] === 'pm' && h < 12) h += 12;
+  if (tm[3] === 'am' && h === 12) h = 0;
+  if (h > 23 || mi > 59) return now + LIMIT_FALLBACK_MS;
+  const z = zoned(now, tz);
+  const rest = when.slice(0, tm.index).replace(/\bat\b|,/g, ' ').trim();
+  const md = rest.match(/([a-z]{3})[a-z]*\.?\s+(\d{1,2})/);
+  const wdName = rest.match(/\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*/);
+  let at: number;
+  if (md && MONTHS.includes(md[1])) {
+    const mo = MONTHS.indexOf(md[1]) + 1;
+    at = fromZoned(z.y, mo, Number(md[2]), h, mi, tz);
+    if (at < now - 86_400_000) at = fromZoned(z.y + 1, mo, Number(md[2]), h, mi, tz);
+  } else if (wdName && z.wd >= 0) {
+    const add = (WEEKDAYS.indexOf(wdName[1]) - z.wd + 7) % 7;
+    at = fromZoned(z.y, z.mo, z.d + add, h, mi, tz);
+    if (at <= now) at = fromZoned(z.y, z.mo, z.d + add + 7, h, mi, tz);
+  } else {
+    at = fromZoned(z.y, z.mo, z.d, h, mi, tz);
+    if (at <= now) at = fromZoned(z.y, z.mo, z.d + 1, h, mi, tz);
+  }
+  return at + LIMIT_MARGIN_MS;
+}
+
 export interface DevConfig {
   repo: string;
   dataDir: string | null;
   oauthToken: string;
   /** How many sessions run at once; the rest queue. Default DEV_PARALLEL. */
   parallel?: number;
+  /** Clock (tests). */
+  now?: () => number;
 }
 
 /** DEV_PARALLEL from runner.env: a whole number 1–16, otherwise the default. */
@@ -158,6 +274,7 @@ interface Row {
   id: number; session_id: string; title: string; prompt: string; status: DevStatus; branch: string | null;
   worktree: string | null; pending_input: string | null; last_text: string | null; error: string | null;
   last_activity_at: number; turns: number; cost_usd: number; activity_json: string; created_at: number; updated_at: number;
+  night: number; not_before: number | null; limit_hits: number; last_limit_at: number | null;
 }
 
 const toSession = (r: Row): DevSession => ({
@@ -165,6 +282,7 @@ const toSession = (r: Row): DevSession => ({
   worktree: r.worktree, pendingInput: r.pending_input, lastText: r.last_text, error: r.error,
   lastActivityAt: r.last_activity_at, turns: r.turns, costUsd: r.cost_usd, activity: JSON.parse(r.activity_json),
   createdAt: r.created_at, updatedAt: r.updated_at,
+  night: !!r.night, notBefore: r.not_before ?? null, limitHits: r.limit_hits ?? 0, lastLimitAt: r.last_limit_at ?? null,
 });
 
 export type LineSpawner = (
@@ -196,6 +314,10 @@ export class DevSessions {
         activity_json TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
       );
     `);
+    const cols = new Set((this.db.prepare('PRAGMA table_info(dev_sessions)').all() as { name: string }[]).map((c) => c.name));
+    for (const [c, def] of [['night', 'INTEGER NOT NULL DEFAULT 0'], ['not_before', 'INTEGER'], ['limit_hits', 'INTEGER NOT NULL DEFAULT 0'], ['last_limit_at', 'INTEGER']]) {
+      if (!cols.has(c)) this.db.exec(`ALTER TABLE dev_sessions ADD COLUMN ${c} ${def}`);
+    }
     // A restart kills running claude processes: they can be continued with a message.
     this.db.prepare("UPDATE dev_sessions SET status = 'failed', error = 'interrupted by a runner restart — send a message to continue', updated_at = ? WHERE status = 'running'")
       .run(Date.now());
@@ -220,23 +342,28 @@ export class DevSessions {
       .all(sinceMs) as unknown as Row[]).map(toSession);
   }
 
-  start(prompt: string, title?: string): DevSession {
+  private now(): number {
+    return this.cfg.now ? this.cfg.now() : Date.now();
+  }
+
+  start(prompt: string, title?: string, when: DevWhen = 'now'): DevSession {
     if (!this.enabled()) throw new Error(`no git repo at ${this.cfg.repo} (set DEV_REPO in runner.env)`);
-    const now = Date.now();
-    const r = this.db.prepare(`INSERT INTO dev_sessions (session_id, title, prompt, status, last_activity_at, created_at, updated_at)
-      VALUES (?, ?, ?, 'queued', ?, ?, ?)`).run(randomUUID(), (title?.trim() || clip(prompt, 60)).slice(0, 80), prompt, now, now, now);
+    const now = this.now();
+    const r = this.db.prepare(`INSERT INTO dev_sessions (session_id, title, prompt, status, last_activity_at, created_at, updated_at, night)
+      VALUES (?, ?, ?, 'queued', ?, ?, ?, ?)`).run(randomUUID(), (title?.trim() || clip(prompt, 60)).slice(0, 80), prompt, now, now, now, when === 'night' ? 1 : 0);
     const id = Number(r.lastInsertRowid);
     this.kick();
     return this.get(id)!;
   }
 
-  message(id: number, text: string): DevSession {
+  /** Continue a session. `when` changes its mode (default: keeps it — a night session stays night). */
+  message(id: number, text: string, when?: DevWhen): DevSession {
     const s = this.get(id);
     if (!s) throw Object.assign(new Error('no such session'), { status: 404 });
     if (s.status === 'running' || s.status === 'queued') throw Object.assign(new Error('the session is still working'), { status: 409 });
     if (!s.worktree) throw Object.assign(new Error('the session never started'), { status: 409 });
-    this.patch(id, { status: 'queued', pending_input: text, error: null });
-    this.addActivity(id, { at: Date.now(), kind: 'user', text: `owner: ${clip(text, 200)}` });
+    this.patch(id, { status: 'queued', pending_input: text, error: null, not_before: null, limit_hits: 0, ...(when ? { night: when === 'night' ? 1 : 0 } : {}) });
+    this.addActivity(id, { at: this.now(), kind: 'user', text: `owner: ${clip(text, 200)}` });
     this.kick();
     return this.get(id)!;
   }
@@ -254,7 +381,7 @@ export class DevSessions {
   private patch(id: number, cols: Partial<Record<keyof Row, string | number | null>>): void {
     const keys = Object.keys(cols);
     this.db.prepare(`UPDATE dev_sessions SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`)
-      .run(...(keys.map((k) => cols[k as keyof Row] ?? null)), Date.now(), id);
+      .run(...(keys.map((k) => cols[k as keyof Row] ?? null)), this.now(), id);
   }
 
   private addActivity(id: number, a: Activity): void {
@@ -264,13 +391,19 @@ export class DevSessions {
     this.db.prepare('UPDATE dev_sessions SET activity_json = ?, last_activity_at = ? WHERE id = ?').run(JSON.stringify(activity), a.at, id);
   }
 
-  /** Start queued sessions while fewer than `parallel` run. */
+  /**
+   * Start queued sessions while fewer than `parallel` run. Skips sessions waiting for a usage-limit
+   * reset (not_before) and night sessions outside 00:00–04:30 Israel time. Called on every change
+   * and once a minute (index.ts), so waiting sessions start on their own.
+   */
   kick(): void {
     const max = this.cfg.parallel ?? DEV_PARALLEL;
     for (;;) {
       const running = (this.db.prepare("SELECT COUNT(*) AS n FROM dev_sessions WHERE status = 'running'").get() as { n: number }).n;
       if (running >= max) return;
-      const next = this.db.prepare("SELECT * FROM dev_sessions WHERE status = 'queued' ORDER BY updated_at LIMIT 1").get() as Row | undefined;
+      const now = this.now();
+      const next = this.db.prepare(`SELECT * FROM dev_sessions WHERE status = 'queued' AND (not_before IS NULL OR not_before <= ?)
+        AND (night = 0 OR ? = 1) ORDER BY updated_at LIMIT 1`).get(now, inNightWindow(now) ? 1 : 0) as Row | undefined;
       if (!next) return;
       this.run(toSession(next));
     }
@@ -305,8 +438,8 @@ export class DevSessions {
     }
     const resume = !!s.worktree; // a session that ran before continues its Claude session
     const prompt = s.pendingInput ?? s.prompt;
-    this.patch(s.id, { status: 'running', branch: wt.branch, worktree: wt.worktree, pending_input: null, error: null });
-    this.addActivity(s.id, { at: Date.now(), kind: 'user', text: resume ? 'continues' : 'started' });
+    this.patch(s.id, { status: 'running', branch: wt.branch, worktree: wt.worktree, pending_input: null, error: null, not_before: null });
+    this.addActivity(s.id, { at: this.now(), kind: 'user', text: resume ? 'continues' : s.night ? 'started (night)' : 'started' });
     const env: Record<string, string> = {
       CLAUDE_CODE_OAUTH_TOKEN: this.cfg.oauthToken,
       PATH: [join(homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':'),
@@ -316,12 +449,16 @@ export class DevSessions {
       DB_PATH: sessionDbFile(wt.worktree),
     };
     let result: { text: string; isError: boolean; turns?: number; cost?: number } | undefined;
+    const texts: string[] = []; // the turn's last assistant texts: the limit message may come as one
     const proc = this.spawner(
       devArgs({ prompt, sessionId: s.sessionId, resume, systemPrompt: devSystemPrompt(this.cfg, wt.branch), dataDir: this.cfg.dataDir }),
       env, wt.worktree, DEV_TURN_TIMEOUT_MS,
       (line) => {
         const r = readStreamLine(line);
-        for (const a of r.activity) this.addActivity(s.id, a);
+        for (const a of r.activity) {
+          this.addActivity(s.id, a);
+          if (a.kind === 'text' && texts.push(a.text) > 3) texts.shift();
+        }
         if (r.result) result = r.result;
       },
     );
@@ -333,7 +470,21 @@ export class DevSessions {
       const turns = cur.turns + (result?.turns ?? 0);
       const cost = cur.costUsd + (result?.cost ?? 0);
       if (result && !result.isError && code === 0) {
-        this.patch(s.id, { status: 'idle', last_text: result.text, turns, cost_usd: cost });
+        this.patch(s.id, { status: 'idle', last_text: result.text, turns, cost_usd: cost, limit_hits: 0 });
+        return;
+      }
+      const now = this.now();
+      const resumeAt = timedOut ? null : parseUsageLimit([result?.text ?? '', stderr, ...texts.filter((t) => t.length < 200)].join('\n'), now);
+      if (resumeAt !== null && cur.limitHits < LIMIT_MAX_RESUMES) {
+        // Usage limit: wait for the reset, then continue the same Claude session on its own.
+        const at = new Date(resumeAt).toLocaleString('en-GB', { timeZone: NIGHT_TZ, weekday: 'short', hour: '2-digit', minute: '2-digit' });
+        this.patch(s.id, {
+          status: 'queued', not_before: resumeAt, pending_input: LIMIT_RESUME_PROMPT, turns, cost_usd: cost,
+          limit_hits: cur.limitHits + 1, last_limit_at: now,
+          error: `usage limit hit — resumes on its own at ${at} (Israel time)${cur.night ? ' if still night, otherwise the next night' : ''}`,
+        });
+        this.addActivity(s.id, { at: now, kind: 'error', text: `usage limit — resumes at ${at}` });
+        console.log(`[dev] session ${s.id}: usage limit, resumes at ${new Date(resumeAt).toISOString()}`);
       } else {
         const why = timedOut ? `stopped after ${DEV_TURN_TIMEOUT_MS / 60_000} min` : result?.text || clip(stderr, 400) || `exit ${code}`;
         this.patch(s.id, { status: 'failed', error: why, turns, cost_usd: cost, ...(result?.text ? { last_text: result.text } : {}) });

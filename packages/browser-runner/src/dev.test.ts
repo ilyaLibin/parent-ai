@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DevSessions, devArgs, devSystemPrompt, sessionDbFile, worktreeDir, readStreamLine, isStuck, parseParallel, DEV_PARALLEL, STUCK_AFTER_MS, type LineSpawner, type Git } from './dev.ts';
+import { DevSessions, devArgs, parseUsageLimit, inNightWindow, nextNightStart, fromZoned, LIMIT_MARGIN_MS, LIMIT_FALLBACK_MS, LIMIT_MAX_RESUMES, LIMIT_RESUME_PROMPT, devSystemPrompt, sessionDbFile, worktreeDir, readStreamLine, isStuck, parseParallel, DEV_PARALLEL, STUCK_AFTER_MS, type LineSpawner, type Git } from './dev.ts';
 import { summarizeTranscript, scanSessions } from './sessions-scan.ts';
 
 const until = async (f: () => boolean) => {
   for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 5));
 };
 
-function setup(opts: { parallel?: number; git?: Git } = {}) {
+function setup(opts: { parallel?: number; git?: Git; now?: () => number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'dev-'));
   const repo = join(dir, 'repo');
   mkdirSync(join(repo, '.git'), { recursive: true });
@@ -25,7 +25,7 @@ function setup(opts: { parallel?: number; git?: Git } = {}) {
     return { done, kill: () => { run.killed = true; finish(143); } };
   };
   const gitCalls: string[][] = [];
-  const dev = new DevSessions(join(dir, 'dev.db'), { repo, dataDir: '/data', oauthToken: 't', parallel: opts.parallel }, spawner, (args, cwd) => {
+  const dev = new DevSessions(join(dir, 'dev.db'), { repo, dataDir: '/data', oauthToken: 't', parallel: opts.parallel, now: opts.now }, spawner, (args, cwd) => {
     gitCalls.push(args);
     if (opts.git) opts.git(args, cwd);
     if (args[0] === 'worktree') mkdirSync(args[4], { recursive: true });
@@ -188,6 +188,10 @@ test('HTTP: list (with other sessions), start, read, continue only our own', asy
   assert.equal((await call(`/dev-sessions/${started.id}/messages`, { text: 'x' })).status, 409);
   runs[0].finish(0);
   assert.equal((await fetch(`${base}/dev-sessions`)).status, 401);
+  assert.equal((await call('/dev-sessions', { prompt: 'x', when: 'later' })).status, 400);
+  const night = await (await call('/dev-sessions', { prompt: 'heavy', when: 'night' })).json();
+  assert.equal(night.night, true);
+  if (night.status === 'queued') assert.ok(night.startsAt >= Date.now() - 1000);
 });
 
 test('each session gets its own DB: DB_PATH in its worktree, different per session, never the live data dir', async () => {
@@ -225,4 +229,151 @@ test('system prompt: own DB by default, seed/snapshot opt-in, live DB only when 
   const off = devSystemPrompt({ repo: '/r', dataDir: null, oauthToken: 't' }, 'mcp/session-7');
   assert.match(off, /live database is not available/);
   assert.match(off, /OWN database/);
+});
+
+// Israel time 2026-12-16 (winter, UTC+2).
+const il = (h: number, mi = 0, d = 16) => fromZoned(2026, 12, d, h, mi, 'Asia/Jerusalem');
+
+test('night window: 00:00–04:30 Israel time; next start is the coming midnight', () => {
+  assert.equal(il(0, 0) - Date.UTC(2026, 11, 15, 22, 0), 0, 'UTC+2 in winter');
+  assert.equal(inNightWindow(il(0, 0)), true);
+  assert.equal(inNightWindow(il(4, 29)), true);
+  assert.equal(inNightWindow(il(4, 30)), false);
+  assert.equal(inNightWindow(il(23, 59)), false);
+  assert.equal(inNightWindow(il(14, 0)), false);
+  assert.equal(nextNightStart(il(14, 0)), il(0, 0, 17));
+  assert.equal(nextNightStart(il(5, 0)), il(0, 0, 17));
+  assert.equal(nextNightStart(il(2, 0)), il(2, 0));
+  // summer (UTC+3)
+  assert.equal(fromZoned(2027, 7, 1, 0, 0, 'Asia/Jerusalem'), Date.UTC(2027, 5, 30, 21, 0));
+});
+
+test('parseUsageLimit: reset time in Israel time, other zones, weekday, date, epoch; other errors → null', () => {
+  const now = il(14, 10);
+  assert.equal(parseUsageLimit("You've hit your 5-hour limit · resets 3pm (Asia/Jerusalem)", now), il(15, 0) + LIMIT_MARGIN_MS);
+  assert.equal(parseUsageLimit("You've hit your limit · resets 3:30pm", now), il(15, 30) + LIMIT_MARGIN_MS);
+  assert.equal(parseUsageLimit("You've hit your 5-hour limit · resets 2am (Asia/Jerusalem)", now), il(2, 0, 17) + LIMIT_MARGIN_MS, 'past today → tomorrow');
+  assert.equal(parseUsageLimit("You've hit your limit · resets 1pm (UTC)", now), Date.UTC(2026, 11, 16, 13, 0) + LIMIT_MARGIN_MS);
+  assert.equal(parseUsageLimit("You've hit your weekly limit · resets Fri 9am (Asia/Jerusalem)", now), il(9, 0, 18) + LIMIT_MARGIN_MS);
+  assert.equal(parseUsageLimit("You've hit your weekly limit · resets Dec 20, 9am", now), il(9, 0, 20) + LIMIT_MARGIN_MS);
+  assert.equal(parseUsageLimit("You've hit your weekly limit · resets Dec 20 at 9:15am", now), il(9, 15, 20) + LIMIT_MARGIN_MS);
+  assert.equal(parseUsageLimit('Claude AI usage limit reached|1797400000', now), Math.max(now, 1797400000_000) + LIMIT_MARGIN_MS);
+  assert.equal(parseUsageLimit("You've hit your limit", now), now + LIMIT_FALLBACK_MS, 'no reset time → try in an hour');
+  assert.equal(parseUsageLimit('error_max_turns', now), null);
+  assert.equal(parseUsageLimit('Tests failed: rate limit of the fake api', now), null);
+});
+
+const limitResult = (text: string) => `{"type":"result","subtype":"success","is_error":true,"result":${JSON.stringify(text)},"num_turns":1,"total_cost_usd":0}`;
+
+test('usage limit: the session waits for the reset, then continues the same Claude session on its own', async () => {
+  let t = il(14, 10);
+  const { dev, runs } = setup({ now: () => t });
+  const s = dev.start('big refactor');
+  runs[0].onLine(limitResult("You've hit your 5-hour limit · resets 3pm (Asia/Jerusalem)"));
+  runs[0].finish(1);
+  await until(() => dev.get(s.id)!.status === 'queued');
+  const q = dev.get(s.id)!;
+  assert.equal(q.notBefore, il(15, 0) + LIMIT_MARGIN_MS);
+  assert.equal(q.limitHits, 1);
+  assert.equal(q.lastLimitAt, il(14, 10));
+  assert.match(q.error!, /usage limit hit — resumes on its own at .*15:02/);
+  dev.kick();
+  assert.equal(runs.length, 1, 'not before the reset');
+  t = il(15, 3);
+  dev.kick();
+  assert.equal(runs.length, 2);
+  assert.ok(runs[1].args.includes('--resume'));
+  assert.equal(runs[1].args[1], LIMIT_RESUME_PROMPT);
+  runs[1].onLine(result('done'));
+  runs[1].finish(0);
+  await until(() => dev.get(s.id)!.status === 'idle');
+  assert.equal(dev.get(s.id)!.limitHits, 0);
+});
+
+test('usage limit in stderr / assistant text counts too; too many in a row → failed', async () => {
+  let t = il(14, 10);
+  const { dev, runs } = setup({ now: () => t });
+  const s = dev.start('x');
+  runs[0].onLine('{"type":"assistant","message":{"content":[{"type":"text","text":"You\'ve hit your limit · resets 4pm"}]}}');
+  runs[0].finish(1);
+  await until(() => dev.get(s.id)!.status === 'queued');
+  assert.equal(dev.get(s.id)!.notBefore, il(16, 0) + LIMIT_MARGIN_MS);
+  for (let i = 1; i < LIMIT_MAX_RESUMES; i++) {
+    t += 3 * 3600_000;
+    dev.kick();
+    assert.equal(runs.length, i + 1);
+    runs[i].onLine(limitResult('Claude AI usage limit reached|1'));
+    runs[i].finish(1);
+    await until(() => dev.get(s.id)!.limitHits === i + 1);
+  }
+  t += 3 * 3600_000;
+  dev.kick();
+  runs.at(-1)!.onLine(limitResult('Claude AI usage limit reached|1'));
+  runs.at(-1)!.finish(1);
+  await until(() => dev.get(s.id)!.status === 'failed');
+});
+
+test('a failure that is not the usage limit still fails', async () => {
+  const { dev, runs } = setup({ now: () => il(14, 0) });
+  const s = dev.start('x');
+  runs[0].onLine(limitResult('error_during_execution'));
+  runs[0].finish(1);
+  await until(() => dev.get(s.id)!.status === 'failed');
+  assert.equal(dev.get(s.id)!.notBefore, null);
+});
+
+test('night sessions: queued until 00:00, start only before 04:30; "now" sessions are not held', async () => {
+  let t = il(14, 0);
+  const { dev, runs } = setup({ now: () => t });
+  const n = dev.start('heavy', 'Night', 'night');
+  assert.equal(dev.get(n.id)!.status, 'queued');
+  assert.equal(dev.get(n.id)!.night, true);
+  const d = dev.start('quick');
+  assert.equal(dev.get(d.id)!.status, 'running', 'a day session passes the waiting night one');
+  assert.equal(runs.length, 1);
+  t = il(23, 59);
+  dev.kick();
+  assert.equal(runs.length, 1);
+  t = il(0, 0, 17);
+  dev.kick();
+  assert.equal(runs.length, 2);
+  assert.equal(dev.get(n.id)!.status, 'running');
+  // Started after 04:30 → waits for the next night; one running past 05:00 is not killed.
+  t = il(4, 31, 17);
+  const late = dev.start('late', undefined, 'night');
+  assert.equal(dev.get(late.id)!.status, 'queued');
+  t = il(5, 0, 17);
+  dev.kick();
+  assert.equal(dev.get(n.id)!.status, 'running');
+  assert.equal(runs[1].killed, false);
+  runs[1].onLine(result('done'));
+  runs[1].finish(0);
+  await until(() => dev.get(n.id)!.status === 'idle');
+  // A follow-up keeps night mode unless told "now".
+  dev.message(n.id, 'more');
+  dev.kick();
+  assert.equal(dev.get(n.id)!.status, 'queued');
+  dev.stop(n.id);
+  dev.message(n.id, 'now please', 'now');
+  await until(() => dev.get(n.id)!.status === 'running');
+  assert.equal(dev.get(n.id)!.night, false);
+  t = il(0, 5, 18);
+  dev.kick();
+  assert.equal(dev.get(late.id)!.status, 'running');
+});
+
+test('a night session that hits the limit after 04:30 resets waits for the next night', async () => {
+  let t = il(3, 0);
+  const { dev, runs } = setup({ now: () => t });
+  const s = dev.start('heavy', undefined, 'night');
+  assert.equal(runs.length, 1);
+  runs[0].onLine(limitResult("You've hit your 5-hour limit · resets 7am (Asia/Jerusalem)"));
+  runs[0].finish(1);
+  await until(() => dev.get(s.id)!.status === 'queued');
+  t = il(7, 5);
+  dev.kick();
+  assert.equal(runs.length, 1);
+  t = il(0, 1, 17);
+  dev.kick();
+  assert.equal(runs.length, 2);
 });

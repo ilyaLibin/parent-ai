@@ -73,6 +73,9 @@ const server = createServer({
 attachViewer(server, { store, scheduler, live });
 server.listen(cfg.port, cfg.bind, () => console.log(`[runner] listening on ${cfg.bind}:${cfg.port}`));
 
+// Night sessions (00:00–04:30 Israel time) and sessions waiting for a usage-limit reset start on their own.
+setInterval(() => dev.kick(), 60_000).unref();
+
 setInterval(() => {
   for (const t of store.expireWaiting(WAIT_LIMIT_MS)) console.log(`[runner] task ${t.id} expired`);
 }, 60_000).unref();

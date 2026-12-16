@@ -4,7 +4,7 @@ import { writeFileSync, chmodSync, existsSync, readFileSync } from 'node:fs';
 import type { Store } from './store.ts';
 import { HttpError, type Scheduler } from './scheduler.ts';
 import { FILE_RE, type Analyzer } from './analyze.ts';
-import { isStuck, type DevSessions, type DevSession } from './dev.ts';
+import { isStuck, nextNightStart, type DevSessions, type DevSession, type DevWhen } from './dev.ts';
 import { scanSessions, sessionMessages } from './sessions-scan.ts';
 
 const PROFILE_HEADER = '# Owner details (for forms and orders)\n\n';
@@ -32,15 +32,29 @@ export interface ServerDeps {
   chromeHealth?: () => Promise<unknown>;
 }
 
+function startsAt(s: DevSession, now = Date.now()): number {
+  const t = Math.max(now, s.notBefore ?? 0);
+  return s.night ? nextNightStart(t) : t;
+}
+
 function devView(s: DevSession, full = false) {
   const { activity, prompt, lastText, ...rest } = s;
   return {
     ...rest,
     stuck: isStuck(s),
+    // A queued session: when it may start (night window and/or usage-limit reset).
+    startsAt: s.status === 'queued' ? startsAt(s) : null,
     prompt: full ? prompt : prompt.slice(0, 300),
     lastText: full ? lastText : lastText && lastText.slice(0, 600),
     ...(full ? { activity } : { lastActivity: activity.at(-1) ?? null }),
   };
+}
+
+/** `when` of a dev session: "now" / "night" (absent = default); anything else is a 400. */
+function devWhen(v: unknown): DevWhen | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (v === 'now' || v === 'night') return v;
+  throw new HttpError(400, 'when must be "now" or "night"');
 }
 
 const ANALYZE_MAX_BYTES = 40 * 1024 * 1024;
@@ -219,7 +233,7 @@ export function createServer(deps: ServerDeps): http.Server {
       if (!deps.dev) throw new HttpError(404, 'not configured');
       const body = await readJson(req);
       try {
-        return send(res, 201, devView(deps.dev.start(str(body.prompt, 'prompt'), typeof body.title === 'string' ? body.title : undefined), true));
+        return send(res, 201, devView(deps.dev.start(str(body.prompt, 'prompt'), typeof body.title === 'string' ? body.title : undefined, devWhen(body.when) ?? 'now'), true));
       } catch (err) {
         if (err instanceof HttpError) throw err;
         throw new HttpError(409, (err as Error).message);
@@ -239,7 +253,7 @@ export function createServer(deps: ServerDeps): http.Server {
       try {
         if (dm[2] === 'messages' && method === 'POST') {
           const body = await readJson(req);
-          return send(res, 200, devView(deps.dev.message(s.id, str(body.text, 'text')), true));
+          return send(res, 200, devView(deps.dev.message(s.id, str(body.text, 'text'), devWhen(body.when)), true));
         }
         if (dm[2] === 'stop' && method === 'POST') return send(res, 200, devView(deps.dev.stop(s.id), true));
       } catch (err) {

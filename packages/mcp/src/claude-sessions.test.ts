@@ -4,7 +4,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { formatList, ago, type DevSessionView, type OtherSessionView } from './claude-sessions.js';
+import { formatList, ago, statusText, type DevSessionView, type OtherSessionView } from './claude-sessions.js';
 import { createServer } from './server.js';
 
 const now = Date.now();
@@ -74,4 +74,12 @@ test('MCP tools call the runner with the bearer token', async (t) => {
   assert.equal(busy.isError, true);
   assert.match((busy.content as { text: string }[])[0].text, /still working/);
   await client.close();
+});
+
+test('statusText: night sessions and sessions waiting for the usage limit say when they start', () => {
+  const at = Date.UTC(2026, 11, 16, 22, 0); // 00:00 Israel time
+  assert.match(statusText(dev({ status: 'queued', night: true, startsAt: at }), at - 3600_000), /queued for the night \(00:00–04:30\) — starts Thu 00:00 Israel time/);
+  assert.match(statusText(dev({ status: 'queued', notBefore: at, startsAt: at }), at - 3600_000), /waiting for the usage limit to reset — starts Thu 00:00/);
+  assert.equal(statusText(dev({ status: 'queued' }), now), 'queued');
+  assert.match(formatList([dev({ status: 'queued', night: true, startsAt: at })], [], at - 3600_000), /#1 "Fix" — queued for the night.*, night\)/);
 });
