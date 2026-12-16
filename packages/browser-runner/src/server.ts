@@ -37,10 +37,11 @@ function startsAt(s: DevSession, now = Date.now()): number {
   return s.night ? nextNightStart(t) : t;
 }
 
-function devView(s: DevSession, full = false) {
+function devView(s: DevSession, full = false, dev?: DevSessions) {
   const { activity, prompt, lastText, ...rest } = s;
   return {
     ...rest,
+    merged: dev ? dev.isMerged(s) : false,
     stuck: isStuck(s),
     // A queued session: when it may start (night window and/or usage-limit reset).
     startsAt: s.status === 'queued' ? startsAt(s) : null,
@@ -227,7 +228,7 @@ export function createServer(deps: ServerDeps): http.Server {
       const others = deps.claudeProjectsDir
         ? scanSessions(deps.claudeProjectsDir, hours * 3600_000).filter((s) => !ids.has(s.sessionId))
         : [];
-      return send(res, 200, { sessions: mine.map((s) => devView(s)), otherSessions: others });
+      return send(res, 200, { sessions: mine.map((s) => devView(s, false, deps.dev)), otherSessions: others });
     }
     if (path === '/dev-sessions' && method === 'POST') {
       if (!deps.dev) throw new HttpError(404, 'not configured');
@@ -244,7 +245,7 @@ export function createServer(deps: ServerDeps): http.Server {
       const key = dm[1];
       const s = /^\d+$/.test(key) ? deps.dev?.get(Number(key)) : deps.dev?.bySessionId(key);
       if (!dm[2] && method === 'GET') {
-        if (s) return send(res, 200, devView(s, true));
+        if (s) return send(res, 200, devView(s, true, deps.dev));
         const messages = deps.claudeProjectsDir ? sessionMessages(deps.claudeProjectsDir, key) : null;
         if (!messages) throw new HttpError(404, 'no such session');
         return send(res, 200, { sessionId: key, external: true, messages });
