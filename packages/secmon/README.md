@@ -20,6 +20,8 @@ Alerts to Telegram only when something needs action. No LLM, no daily summary. P
 - New LAN listener, new/changed LaunchAgent/Daemon, changed `authorized_keys`/sshd config, a credential file/dir turning group/world-readable. Removals are accepted silently.
 - Request volume per device per 10 min > max(400, 5 × its own p95 over 7 days).
 - The root helper or the button handler stopped.
+Every alert is 4–5 short lines: the headline (emoji + what happened, e.g. `🔴 מכשיר לא מוכר ניגש ל-API`), `מי:` (known name or IP · owner · PTR · `✅ שירות מוכר`), `מה:` (service/port ×count · HH:MM Israel time), `למה:` (new device / night 01:00–06:00 / SSH not from the MacBook / load ×N of normal). Several alerts about the same device in one run are merged into ONE message (the most serious one leads, all reasons in `למה`, buttons cover all of them; 🔕 mutes all of them). Raw log lines only in 📄 פרטים.
+
 Every IP in an alert and in 📄 פרטים says who it is (no LLM): LAN IPs (RFC1918, link-local, CGNAT, ULA) → the baseline/candidate name, else the router's DNS name + MAC vendor (from an optional local `~/.secmon/oui.txt`, IEEE or Wireshark format; a randomized MAC says so); public IPs → owner + ASN from Team Cymru's DNS (`origin.asn.cymru.com`, RDAP via rdap.org if no name) + reverse DNS, e.g. `160.79.104.10 · Anthropic, PBC (AS399358) · ✅ שירות מוכר: Anthropic` (`known_services` in config: Anthropic, Cloudflare, Google, Apple, Telegram, GitHub by ASN or name; others show the country). Cached in `state/ipinfo.json` for 7 days (failures 1 h); each lookup ≤2 s, ≤15 s per run, a failure shows `unknown` and never holds an alert back.
 Dedupe: same key once per 6 h (changes: re-sent every 24 h until accepted; night: once per night).
 
@@ -32,7 +34,7 @@ Without the root helper, access to the Docker ports is only seen as live connect
 ```
 ~/.secmon/bin/secmon.py status | pause [hours] | resume | disable | enable
 ~/.secmon/bin/secmon.py trust <mac|ip> [name] | block <ip> [--force] | unblock <ip>
-~/.secmon/bin/secmon.py simulate     # 4 TEST alerts (fake device, night, SSH, new port); their buttons never block/trust for real
+~/.secmon/bin/secmon.py simulate     # 4 TEST alerts (fake device merged with a load spike, night, SSH, new port); their buttons never block/trust for real
 /usr/bin/python3 -m unittest packages/secmon/test_secmon.py
 ```
 Install/update: `packages/secmon/install.sh` (user). Root helper: `sudo ~/.secmon/root/install-root.sh` (remove: `--uninstall`). Config: `~/.secmon/config.json`. State/log: `~/.secmon/state/`.

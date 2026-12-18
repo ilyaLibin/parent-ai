@@ -133,11 +133,36 @@ class AccessTests(Base):
         self.assertIn('192.168.1.250', msgs[0])
         self.assertIn(FAKE, msgs[0])
         self.assertIn('API 3033 ×1', msgs[0])
+        lines = msgs[0].split('\n')
+        self.assertEqual(lines[0], '🔴 מכשיר לא מוכר ניגש ל-API')
+        self.assertEqual([l.split(':')[0] for l in lines[1:]], ['מי', 'מה', 'למה'])
+        self.assertIn('מה: API 3033 ×1, Dozzle 8080 ×1 · 11:59', msgs[0])
         self.assertEqual([b.split(':')[1] for b in self.buttons()], ['t', 'm', 'b', 'd'])
         # same device again within the window: no second alert
         self.add_syn(syn(self.t + 10, FAKE, '192.168.1.250', 3033))
         self.run_check(t=self.t + 300)
         self.assertEqual(len(self.messages()), 1)
+
+    def test_events_of_one_device_are_one_message(self):
+        # unknown device + volume spike in the same run → one short message with both reasons
+        self.add_syn(*[syn(self.t - 200 + i * 0.1, FAKE, '192.168.1.250', 3033) for i in range(900)])
+        self.run_check(t=self.t + 300)
+        msgs = self.messages()
+        self.assertEqual(len(msgs), 1, msgs)
+        self.assertTrue(msgs[0].startswith('🔴 מכשיר לא מוכר ניגש ל-API\n'), msgs[0])
+        self.assertLessEqual(len(msgs[0].split('\n')), 6)
+        self.assertIn('למה: מכשיר חדש, לא ברשימת המוכרים · עומס חריג', msgs[0])
+        self.assertEqual([b.split(':')[1] for b in self.buttons()], ['t', 'm', 'b', 'd'])
+        # mute silences both parts
+        tok = self.buttons()[1].split(':')[2]
+        secmon.handle_item(self.ctx, {'kind': 'callback', 'act': 'm', 'tok': tok})
+        muted = self.ctx.get('alerts.json', {})['muted']
+        self.assertIn('unknown:' + FAKE, muted)
+        self.assertIn('volume:' + FAKE, muted)
+        self.ctx.sent.clear()
+        self.add_syn(*[syn(self.t + 2 * 86400 + i * 0.1, FAKE, '192.168.1.250', 3033) for i in range(900)])
+        self.run_check(t=self.t + 2 * 86400 + 300)
+        self.assertEqual(len(self.messages()), 1)  # mute was 24 h
 
     def test_baseline_device_daytime_is_quiet(self):
         self.add_syn(syn(self.t - 30, FRIDGE, '192.168.1.242', 80))
@@ -551,7 +576,8 @@ class IpInfoTests(Base):
         self.run_check(t=n)
         msgs = self.messages()
         self.assertEqual(len(msgs), 1, msgs)
-        self.assertIn('160.79.104.10 · Anthropic, PBC (AS399358) · api.anthropic.com · ✅ שירות מוכר: Anthropic', msgs[0])
+        self.assertIn('מי: 160.79.104.10 · Anthropic, PBC (AS399358) · api.anthropic.com · ✅ שירות מוכר: Anthropic', msgs[0])
+        self.assertTrue(msgs[0].startswith('🌙 שימוש ב-MCP בלילה\n'))
         self.assertIn('160.79.104.10', json.load(open(os.path.join(self.home, 'state', 'ipinfo.json'))))
 
     def test_alert_still_sent_when_lookups_fail(self):
@@ -566,7 +592,7 @@ class IpInfoTests(Base):
         self.run_check(t=self.t + 300)
         msgs = self.messages()
         self.assertEqual(len(msgs), 1, msgs)
-        self.assertIn('IP 198.51.100.7 · unknown', msgs[0])
+        self.assertIn('מי: stranger@x.com (Cloudflare Access) · 198.51.100.7 · unknown', msgs[0])
 
     def test_details_lists_who_each_ip_is(self):
         self.fake['dig'] = fake_dig(ANTHROPIC_DIG)
