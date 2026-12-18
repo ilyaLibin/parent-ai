@@ -788,8 +788,67 @@ def key_fingerprints(path, ctx):
 # ---------------------------------------------------------------- alerts
 
 class Alert:
-    def __init__(self, key, kind, text, actions, target=None, hours=None):
+    def __init__(self, key, kind, text, actions, target=None, hours=None, why='', keys=None, kinds=None):
         self.key, self.kind, self.text, self.actions, self.target, self.hours = key, kind, text, actions, target or {}, hours
+        self.why = why  # the "למה" line alone, so alerts of one device can be merged into one message
+        self.keys, self.kinds = keys or [key], kinds or [kind]
+
+
+def fmt_alert(head, who='', what='', why=''):
+    """4–5 short lines: headline, who (owner), what/where/when, why it's flagged. No raw log lines (they're in Details)."""
+    lines = [head]
+    for label, v in (('מי', who), ('מה', what), ('למה', why)):
+        if v:
+            lines.append('%s: %s' % (label, v))
+    return '\n'.join(lines)
+
+
+def dev_alert(key, kind, head, who, what, why, actions, target, hours=None):
+    return Alert(key, kind, fmt_alert(head, who, what, why), actions, target, hours, why=why)
+
+
+KIND_RANK = {'unknown': 0, 'sshlogin': 1, 'night': 2, 'spike': 3}
+
+
+def merge_alerts(alerts):
+    """Alerts of the same device in one run → one message (the most serious one leads, every reason listed)."""
+    out, by_dev = [], {}
+    for a in alerts:
+        dk = a.target.get('key') if a.kind in KIND_RANK and a.why else None
+        if dk and dk in by_dev:
+            by_dev[dk].append(a)
+        else:
+            out.append([a])
+            if dk:
+                by_dev[dk] = out[-1]
+    merged = []
+    for group in out:
+        if len(group) == 1:
+            merged.append(group[0])
+            continue
+        group.sort(key=lambda a: KIND_RANK.get(a.kind, 9))
+        p = group[0]
+        whys = []
+        for a in group:
+            for w in a.why.split(' · '):
+                if w and w not in whys:
+                    whys.append(w)
+        acts = [c for c in 'tmbd' if any(c in a.actions for a in group)]
+        target = {}
+        for a in reversed(group):
+            target.update(a.target)
+        lines = [l for l in p.text.split('\n') if not l.startswith('למה: ')] + ['למה: ' + ' · '.join(whys)]
+        merged.append(Alert(p.key, p.kind, '\n'.join(lines), acts, target, p.hours, why=' · '.join(whys),
+                            keys=[k for a in group for k in a.keys], kinds=[k for a in group for k in a.kinds]))
+    return merged
+
+
+def hhmm(ctx, ts):
+    return ctx.local(ts).strftime('%H:%M')
+
+
+def span(ctx, first, last):
+    return hhmm(ctx, first) + ('' if last - first < 60 else '–' + hhmm(ctx, last))
 
 
 def in_night(ctx, ts):
@@ -816,28 +875,28 @@ def hostname_of(ctx, ip, gws):
 
 
 def describe_device(ctx, dev, net):
-    parts = []
+    """The 'מי' line: known name or IP · owner (org/ASN, LAN name/vendor) · PTR · ✅ known service."""
+    ip, parts = dev.get('ip'), []
     if dev.get('email'):
-        parts.append('Cloudflare Access: %s' % dev['email'])
-    ip = dev.get('ip')
-    if ip and not is_lan(ip):
-        parts.append('IP %s' % ip_label(ctx, ip, net))
-    elif ip:
-        parts.append('IP %s' % ip)
-    if dev.get('mac'):
-        vendor = '' if dev.get('label') else mac_vendor(ctx, dev['mac'])
-        parts.append('MAC %s' % dev['mac'] + (' (%s)' % vendor if vendor else ''))
-    host = dev.get('hostname')
-    if host:
-        parts.append('שם ברשת: %s' % host)
-    elif ip and is_lan(ip) and not dev.get('label'):
-        parts.append('שם ברשת: %s' % UNKNOWN)
+        parts.append('%s (Cloudflare Access)' % dev['email'])
     if dev.get('label'):
-        parts.append('(%s)' % dev['label'])
-    return ' · '.join(parts) or 'לא ידוע'
+        parts.append(dev['label'])
+    if ip and not is_lan(ip):
+        parts.append(ip_label(ctx, ip, net))
+    elif ip:
+        parts.append(ip)
+        if not dev.get('label'):
+            parts.append(dev.get('hostname') or 'שם ברשת: %s' % UNKNOWN)
+    if dev.get('mac') and not dev.get('label'):
+        vendor = mac_vendor(ctx, dev['mac'])
+        if vendor.startswith('MAC'):
+            parts.append('MAC %s (אקראי)' % dev['mac'])
+        else:
+            parts += ([vendor] if vendor else []) + ['MAC %s' % dev['mac']]
+    return ' · '.join(parts) or UNKNOWN
 
 
-def summarize_services(ctx, evs):
+def svc_counts(ctx, evs):
     counts = {}
     for e in evs:
         if e['via'] == 'tunnel':
@@ -847,7 +906,20 @@ def summarize_services(ctx, evs):
         else:
             name = '%s %s' % (svc_name(ctx, e['port']), e['port'])
         counts[name] = counts.get(name, 0) + e.get('n', 1)
-    return ', '.join('%s ×%d' % (k, v) for k, v in sorted(counts.items(), key=lambda x: -x[1]))
+    return sorted(counts.items(), key=lambda x: -x[1])
+
+
+def summarize_services(ctx, evs):
+    return ', '.join('%s ×%d' % kv for kv in svc_counts(ctx, evs)[:4])
+
+
+def top_service(ctx, evs):
+    """'API' / 'SSH' / 'brain.chia.so' — for the headline."""
+    c = svc_counts(ctx, evs)
+    if not c:
+        return 'Mac mini'
+    name = c[0][0]
+    return name if name.endswith('.so') else name.rsplit(' ', 1)[0]
 
 
 def analyze_access(ctx, net, events, alerts):
@@ -871,41 +943,49 @@ def analyze_access(ctx, net, events, alerts):
         if entry:
             dev['label'] = ('מועמד: ' if kind == 'candidate' else '') + entry.get('name', '')
         first, last = min(e['ts'] for e in evs), max(e['ts'] for e in evs)
-        when = ctx.fmt_time(first) + ('' if last - first < 60 else '–' + ctx.local(last).strftime('%H:%M'))
-        ua = next((e['ua'] for e in evs if e.get('ua')), '')
-        sample = ('\nדפדפן/לקוח: %s' % ua[:100]) if ua else ''
         # MCP: authenticated by its secret path; only night use and bad-secret probing matter.
         if k == 'mcp':
             bad = [e for e in evs if not e.get('ok')]
             night = [e for e in evs if e.get('ok') and in_night(ctx, e['ts'])]
             if night:
-                alerts.append(Alert('night:mcp:%s' % night_id(ctx, night[0]['ts']), 'night',
-                                    '🌙 שימוש ב-MCP (mcp.chia.so) בשעות הלילה\nמתי: %s\nקריאות: %d\nמקור (Cloudflare): %s\n'
-                                    'אם זה לא אתה — סוד ה-MCP דלף: החלף את MCP_SECRET.' % (
-                                        ctx.fmt_time(night[0]['ts']), len(night),
-                                        '\n  '.join([''] + ip_labels(ctx, sorted({e['ip'] for e in night if e['ip']}), net)) or '?'),
-                                    ['m', 'd'], dev, hours=7))
+                srcs = sorted({e['ip'] for e in night if e['ip']})
+                alerts.append(dev_alert('night:mcp:%s' % night_id(ctx, night[0]['ts']), 'night', '🌙 שימוש ב-MCP בלילה',
+                                        ' | '.join(ip_labels(ctx, srcs, net, limit=2)) or UNKNOWN,
+                                        'mcp.chia.so ×%d · %s' % (len(night), span(ctx, night[0]['ts'], night[-1]['ts'])),
+                                        'בשעות הלילה %s–%s; אם זה לא אתה — החלף את MCP_SECRET' % tuple(ctx.cfg['night']),
+                                        ['m', 'd'], dev, hours=7))
             if len(bad) >= 20:
-                alerts.append(Alert('mcpbad', 'spike', '🚨 %d ניסיונות ל-mcp.chia.so עם סוד שגוי (מאז הבדיקה הקודמת)\nמקורות: %s' % (
-                    len(bad), '\n  '.join([''] + ip_labels(ctx, sorted({e['ip'] for e in bad if e['ip']}), net)) or '?'), ['m', 'd'], dev, hours=6))
+                srcs = sorted({e['ip'] for e in bad if e['ip']})
+                alerts.append(dev_alert('mcpbad', 'spike', '🚨 ניסיונות ל-MCP עם סוד שגוי',
+                                        ' | '.join(ip_labels(ctx, srcs, net, limit=2)) or UNKNOWN,
+                                        'mcp.chia.so ×%d · %s' % (len(bad), span(ctx, first, last)),
+                                        'מישהו מנחש את כתובת ה-MCP', ['m', 'd'], dev, hours=6))
             continue
         night = [e for e in evs if in_night(ctx, e['ts'])]
         nid = night_id(ctx, night[0]['ts']) if night else ''
         acts = ['t', 'm', 'b', 'd'] if e0['via'] != 'tunnel' else ['t', 'm', 'd']
+        what = '%s · %s' % (summarize_services(ctx, evs), span(ctx, first, last))
+        night_why = 'בשעות הלילה %s–%s' % tuple(ctx.cfg['night'])
         if not entry or kind == 'candidate':
             dev['hostname'] = hostname_of(ctx, dev['ip'], net.gateways) if dev['ip'] else ''
-            where = '🌍 מהאינטרנט! ' if dev['ip'] and not is_private(dev['ip']) and e0['via'] != 'tunnel' else ''
-            title = 'כניסה דרך Cloudflare Access מזהות לא מוכרת' if e0['via'] == 'tunnel' else 'מכשיר לא מוכר ניגש ל-Mac mini'
+            svc = top_service(ctx, evs)
+            if e0['via'] == 'tunnel':
+                head, why = '🔴 זהות לא מוכרת נכנסה ל-%s' % svc, 'זהות Cloudflare Access שלא ברשימה'
+            elif dev['ip'] and not is_private(dev['ip']):
+                head, why = '🔴 גישה מהאינטרנט ל-%s' % svc, 'כתובת מבחוץ, לא מהרשת הביתית'
+            elif kind == 'candidate':
+                head, why = '🟠 מכשיר לא מאושר ניגש ל-%s' % svc, 'מועמד שעוד לא אושר'
+            else:
+                head, why = '🔴 מכשיר לא מוכר ניגש ל-%s' % svc, 'מכשיר חדש, לא ברשימת המוכרים'
             if night:
-                title += ' — בשעות הלילה'
-            alerts.append(Alert('unknown:%s' % k, 'unknown', '🚨 %s%s\nמתי: %s\nמכשיר: %s\nשירותים: %s%s' % (
-                where, title, when, describe_device(ctx, dev, net), summarize_services(ctx, evs), sample), acts, dev))
+                why += ' · ' + night_why
+            alerts.append(dev_alert('unknown:%s' % k, 'unknown', head, describe_device(ctx, dev, net), what, why, acts, dev))
         elif night:
-            alerts.append(Alert('night:%s:%s' % (k, nid), 'night',
-                                '🌙 גישה ל-Mac mini בשעות הלילה (%s–%s)\nמתי: %s\nמכשיר: %s\nשירותים: %s%s' % (
-                                    ctx.cfg['night'][0], ctx.cfg['night'][1], ctx.fmt_time(night[0]['ts']),
-                                    describe_device(ctx, dev, net), summarize_services(ctx, night), sample),
-                                acts, dict(dev, night=nid), hours=7))
+            alerts.append(dev_alert('night:%s:%s' % (k, nid), 'night',
+                                    '🌙 %s ניגש ל-%s בלילה' % (entry.get('name') or 'מכשיר מוכר', top_service(ctx, night)),
+                                    describe_device(ctx, dev, net),
+                                    '%s · %s' % (summarize_services(ctx, night), span(ctx, night[0]['ts'], night[-1]['ts'])),
+                                    night_why, acts, dict(dev, night=nid), hours=7))
     return by_dev
 
 
@@ -929,10 +1009,9 @@ def analyze_logins(ctx, net, logins, seen, alerts, first_run):
         if kind == 'baseline' and entry.get('ssh'):
             continue
         dev['hostname'] = hostname_of(ctx, ip, net.gateways)
-        alerts.append(Alert('sshlogin:%s' % k, 'sshlogin',
-                            '🔑 כניסת SSH ממכשיר שאינו ה-MacBook\nמתי: %s (%s)\nמשתמש: %s · %s\nמכשיר: %s' % (
-                                l['when'], 'זוהה ' + ctx.fmt_time(ctx.now()), l['user'], l['tty'], describe_device(ctx, dev, net)),
-                            ['t', 'm', 'b', 'd'], dev))
+        alerts.append(dev_alert('sshlogin:%s' % k, 'sshlogin', '🔑 כניסת SSH למשתמש %s' % l['user'],
+                                describe_device(ctx, dev, net), 'SSH 22 · %s · %s' % (l['tty'], hhmm(ctx, ctx.now())),
+                                'SSH לא מה-MacBook', ['t', 'm', 'b', 'd'], dev))
     return events
 
 
@@ -948,17 +1027,22 @@ def analyze_counts(ctx, counts_hist, ssh_conns, sudo_n, logins_new, syn22, alert
     if fails >= ctx.cfg['ssh_fail_threshold']:
         top = ', '.join('%s ×%d' % (ip_label(ctx, k) if norm_ip(k) == k else k, v)
                         for k, v in sorted(syn22.items(), key=lambda x: -x[1])[:3])
-        alerts.append(Alert('sshfail', 'spike', '🚨 גל ניסיונות SSH: %d חיבורי SSH בלי כניסה אינטראקטיבית ב-15 הדקות האחרונות%s' % (
-            fails, ('\nמקורות: ' + top) if top else ''), ['m', 'd'], {'key': 'sshfail'}, hours=1))
+        alerts.append(Alert('sshfail', 'spike', fmt_alert('🚨 גל ניסיונות SSH', top, 'SSH 22 ×%d ב-15 דק׳ · %s' % (fails, hhmm(ctx, now)),
+                                                         'חיבורים בלי כניסה (≥%d)' % ctx.cfg['ssh_fail_threshold']),
+                            ['m', 'd'], {'key': 'sshfail'}, hours=1))
     for k, n in syn22.items():
         if n >= ctx.cfg['ssh_syn_threshold']:
             who = ip_label(ctx, k) if norm_ip(k) == k else k + (' (%s)' % mac_vendor(ctx, k) if mac_vendor(ctx, k) else '')
-            alerts.append(Alert('sshsyn:%s' % k, 'spike', '🚨 %d חיבורי SSH ממכשיר אחד בזמן קצר\nמכשיר: %s' % (n, who),
+            alerts.append(Alert('sshsyn:%s' % k, 'spike', fmt_alert('🚨 הרבה חיבורי SSH ממכשיר אחד', who,
+                                                                    'SSH 22 ×%d · %s' % (n, hhmm(ctx, now)),
+                                                                    'מעל %d בריצה אחת' % ctx.cfg['ssh_syn_threshold']),
                                 ['m', 'b', 'd'], {'key': k, 'ip': '' if norm_mac(k) == k else k,
-                                                  'mac': k if norm_mac(k) == k else '', 'ips': []}, hours=1))
+                                                  'mac': k if norm_mac(k) == k else '', 'ips': []}, hours=1,
+                                why='מעל %d בריצה אחת' % ctx.cfg['ssh_syn_threshold']))
     if sudo15 >= ctx.cfg['sudo_threshold']:
-        alerts.append(Alert('sudo', 'spike', '🚨 %d הרצות sudo ב-15 הדקות האחרונות (מעל הרגיל). '
-                                             'macOS לא מראה בלי root אם הצליחו.' % sudo15, ['m', 'd'], {'key': 'sudo'}, hours=1))
+        alerts.append(Alert('sudo', 'spike', fmt_alert('🚨 הרבה הרצות sudo', '', 'sudo ×%d ב-15 דק׳ · %s' % (sudo15, hhmm(ctx, now)),
+                                                      'מעל הרגיל (≥%d); בלי root לא רואים אם הצליחו' % ctx.cfg['sudo_threshold']),
+                            ['m', 'd'], {'key': 'sudo'}, hours=1))
 
 
 def analyze_volume(ctx, by_dev, vol, alerts, net):
@@ -990,9 +1074,12 @@ def analyze_volume(ctx, by_dev, vol, alerts, net):
             entry, kind = device_entry(ctx.cfg, dev['ip'], dev['mac'], dev['email'])
             if entry:
                 dev['label'] = entry.get('name', '')
-            alerts.append(Alert('volume:%s' % k, 'spike', '📈 עומס חריג ממכשיר אחד\nמכשיר: %s\n%d בקשות/חיבורים ב-10 דקות (רגיל: עד ~%d)\nשירותים: %s' % (
-                describe_device(ctx, dev, net), cur, int(limit / ctx.cfg['spike_factor']) if len(hist) >= 12 else 0,
-                summarize_services(ctx, by_dev[k])), ['m', 'b', 'd'], dev))
+            normal = int(limit / ctx.cfg['spike_factor']) if len(hist) >= 12 else 0
+            why = ('עומס ×%d מהרגיל (עד ~%d ב-10 דק׳)' % (round(cur / normal), normal)) if normal else 'עומס חריג, עוד אין היסטוריה'
+            alerts.append(dev_alert('volume:%s' % k, 'spike', '📈 עומס חריג מ-%s' % (dev.get('label') or dev['ip'] or 'מכשיר אחד'),
+                                    describe_device(ctx, dev, net),
+                                    '%s · %d ב-10 דק׳ · %s' % (summarize_services(ctx, by_dev[k]), cur, hhmm(ctx, now)),
+                                    why, ['m', 'b', 'd'], dev))
 
 
 def own_root_plist(p):
@@ -1018,8 +1105,8 @@ def analyze_changes(ctx, snap, alerts, net, listeners, launch, sshf, creds):
             continue
         if proc and any(proc.startswith(p) for p in ctx.cfg['ignore_listen_procs']) and int(port) >= 49152:
             continue
-        alerts.append(Alert('port:%s' % k, 'change', '🆕 פורט חדש פתוח לרשת\n%s%s\nכלומר שירות חדש מאזין לא רק על localhost.' % (
-            k, (' · תהליך: %s' % proc) if proc else ' · תהליך של root (לא ידוע בלי sudo)'), ['a', 'd'],
+        alerts.append(Alert('port:%s' % k, 'change', fmt_alert('🆕 פורט חדש פתוח לרשת', '', k + ((' · תהליך: %s' % proc) if proc else ' · תהליך של root (לא ידוע בלי sudo)'),
+                      'שירות חדש מאזין לא רק על localhost'), ['a', 'd'],
             {'key': 'port:' + k, 'section': 'ports', 'item': k, 'value': proc}, hours=ctx.cfg['change_realert_hours']))
     for section, cur, title in (('launch', launch, 'LaunchAgent/Daemon'), ('ssh', sshf, 'הגדרות SSH')):
         old = snap.get(section, {})
@@ -1030,10 +1117,9 @@ def analyze_changes(ctx, snap, alerts, net, listeners, launch, sshf, creds):
                 old[p] = h  # the monitor's own root helper (install-root.sh)
                 continue
             what = 'חדש' if p not in old else 'השתנה'
-            extra = ''
-            if section == 'ssh' and 'authorized_keys' in p:
-                extra = '\nמפתחות עכשיו:\n' + '\n'.join(key_fingerprints(p, ctx)[:6])
-            alerts.append(Alert('%s:%s:%s' % (section, p, h), 'change', '🆕 %s %s\n%s%s' % (title, what, p, extra), ['a', 'd'],
+            why = 'מפתחות SSH השתנו — המפתחות ב"פרטים"' if 'authorized_keys' in p else (
+                'משהו חדש יופעל אוטומטית — ודא שאתה התקנת' if section == 'launch' else 'הגדרות SSH השתנו')
+            alerts.append(Alert('%s:%s:%s' % (section, p, h), 'change', fmt_alert('🆕 %s %s' % (title, what), '', p, why), ['a', 'd'],
                                 {'key': '%s:%s' % (section, p), 'section': section, 'item': p, 'value': h},
                                 hours=ctx.cfg['change_realert_hours']))
         for p in list(old):
@@ -1106,7 +1192,8 @@ def send_alert(ctx, alert, test=False):
     tokens = ctx.get('tokens.json', {})
     tok = secrets.token_hex(6)
     text = ('🧪 בדיקה — ' if test else '') + alert.text
-    rec = {'key': alert.key, 'kind': alert.kind, 'target': alert.target, 'created': ctx.now(), 'test': test, 'actions': alert.actions}
+    rec = {'key': alert.key, 'kind': alert.kind, 'target': alert.target, 'created': ctx.now(), 'test': test, 'actions': alert.actions,
+           'keys': alert.keys, 'kinds': alert.kinds}
     _, chat = tg_creds(ctx)
     payload = {'chat_id': chat, 'text': text[:4000], 'disable_web_page_preview': True,
                'reply_markup': keyboard([(a, tok) for a in alert.actions])}
@@ -1114,7 +1201,8 @@ def send_alert(ctx, alert, test=False):
     if not r or not r.get('ok'):
         out = ctx.get('outbox.json', [])
         out.append({'alert': {'key': alert.key, 'kind': alert.kind, 'text': alert.text, 'actions': alert.actions,
-                              'target': alert.target, 'hours': alert.hours}, 'test': test, 'ts': ctx.now()})
+                              'target': alert.target, 'hours': alert.hours, 'keys': alert.keys, 'kinds': alert.kinds},
+                    'test': test, 'ts': ctx.now()})
         ctx.put('outbox.json', out[-50:])
         return False
     rec['msg_id'] = r['result']['message_id']
@@ -1142,6 +1230,7 @@ def dispatch(ctx, alerts):
     now = ctx.now()
     paused = ctx.cfg.get('paused_until', 0) > now
     n = 0
+    ready = []
     for a in alerts:
         hours = a.hours if a.hours is not None else ctx.cfg['dedupe_hours']
         muted_until = sent_map['muted'].get(a.key) or sent_map['muted'].get(a.target.get('key', '') + '|' + a.kind)
@@ -1152,8 +1241,11 @@ def dispatch(ctx, alerts):
             continue
         if paused:
             continue
+        ready.append(a)
+    for a in merge_alerts(ready):
         if send_alert(ctx, a):
-            sent_map['sent'][a.key] = now
+            for k in a.keys:
+                sent_map['sent'][k] = now
             n += 1
     sent_map['sent'] = {k: v for k, v in sent_map['sent'].items() if now - v < 8 * 86400}
     sent_map['muted'] = {k: v for k, v in sent_map['muted'].items() if v > now}
@@ -1171,7 +1263,7 @@ def flush_outbox(ctx):
             continue
         a = item['alert']
         send_alert(ctx, Alert(a['key'], a['kind'], a['text'] + '\n(נשלח באיחור: %s)' % ctx.fmt_time(item['ts']), a['actions'],
-                              a['target'], a.get('hours')), test=item.get('test', False))
+                              a['target'], a.get('hours'), keys=a.get('keys'), kinds=a.get('kinds')), test=item.get('test', False))
 
 
 # ---------------------------------------------------------------- check run
@@ -1446,7 +1538,7 @@ def trust_device(ctx, dev, rec):
         entry = dict(entry)
         entry.pop('note', None)
     elif kind == 'baseline':
-        if rec['kind'] == 'sshlogin' and not entry.get('ssh'):
+        if 'sshlogin' in (rec.get('kinds') or [rec['kind']]) and not entry.get('ssh'):
             entry['ssh'] = True
             ctx.save_config()
             return '✅ %s מורשה עכשיו גם ל-SSH.' % entry.get('name')
@@ -1457,7 +1549,7 @@ def trust_device(ctx, dev, rec):
         entry['macs'].append(dev['mac'])
     if not dev.get('mac') and dev.get('ip') and '.' in dev['ip'] and dev['ip'] not in entry.setdefault('ips', []):
         entry['ips'].append(dev['ip'])
-    if rec['kind'] == 'sshlogin':
+    if 'sshlogin' in (rec.get('kinds') or [rec['kind']]):
         entry['ssh'] = True
     entry['added'] = datetime.date.today().isoformat()
     ctx.cfg['baseline'].append(entry)
@@ -1587,9 +1679,11 @@ def handle_item(ctx, item):
         until = ctx.now() + 24 * 3600
         if rec['kind'] == 'night' and t.get('night'):
             until = ctx.now() + 8 * 3600
-        sent_map['muted'][rec['key']] = until
+        for k in rec.get('keys') or [rec['key']]:
+            sent_map['muted'][k] = until
         if t.get('key'):
-            sent_map['muted'][t['key'] + '|' + rec['kind']] = until
+            for kd in rec.get('kinds') or [rec['kind']]:
+                sent_map['muted'][t['key'] + '|' + kd] = until
         text = '🔕 הושתק עד %s.' % ctx.fmt_time(until)
     elif act == 't':
         if rec['kind'] == 'night':
@@ -1706,18 +1800,22 @@ def simulate(ctx):
     fake = {'key': '02:00:00:5e:c0:de', 'ip': '192.168.1.250', 'mac': '02:00:00:5e:c0:de', 'ips': ['192.168.1.250'],
             'hostname': 'fake-device.lan'}
     t = ctx.now()
-    alerts = [
-        Alert('test:unknown', 'unknown', '🚨 מכשיר לא מוכר ניגש ל-Mac mini\nמתי: %s\nמכשיר: IP 192.168.1.250 · MAC 02:00:00:5e:c0:de · '
-                                         'שם ברשת: fake-device.lan\nשירותים: API 3033 ×12, Dozzle 8080 ×3' % ctx.fmt_time(t),
-              ['t', 'm', 'b', 'd'], fake),
-        Alert('test:night', 'night', '🌙 גישה ל-Mac mini בשעות הלילה (01:00–06:00)\nמתי: %s 03:12\nמכשיר: IP 192.168.1.250 · MAC '
-                                     '02:00:00:5e:c0:de\nשירותים: dashboard (https) 443 ×40' % ctx.local(t).strftime('%d.%m'),
-              ['t', 'm', 'b', 'd'], dict(fake, night='test')),
-        Alert('test:ssh', 'sshlogin', '🔑 כניסת SSH ממכשיר שאינו ה-MacBook\nמתי: %s\nמשתמש: ilyalibin · ttys009\nמכשיר: IP 192.168.1.250 · '
-                                      'MAC 02:00:00:5e:c0:de' % ctx.fmt_time(t), ['t', 'm', 'b', 'd'], dict(fake, ssh=True)),
-        Alert('test:port', 'change', '🆕 פורט חדש פתוח לרשת\n*:4444 · תהליך: nc\nכלומר שירות חדש מאזין לא רק על localhost.', ['a', 'd'],
-              {'key': 'port:*:4444', 'section': 'ports', 'item': '*:4444', 'value': 'nc'}),
-    ]
+    who = '192.168.1.250 · fake-device.lan · Espressif Inc. · MAC 02:00:00:5e:c0:de'
+    when = hhmm(ctx, t)
+    alerts = merge_alerts([
+        dev_alert('test:unknown', 'unknown', '🔴 מכשיר לא מוכר ניגש ל-API', who, 'API 3033 ×412, Dozzle 8080 ×3 · %s' % when,
+                  'מכשיר חדש, לא ברשימת המוכרים', ['t', 'm', 'b', 'd'], fake),
+        dev_alert('test:volume', 'spike', '📈 עומס חריג מ-192.168.1.250', who, 'API 3033 ×412 ב-10 דק׳ · %s' % when,
+                  'עומס ×8 מהרגיל (עד ~50 ב-10 דק׳)', ['m', 'b', 'd'], fake),
+        dev_alert('test:night', 'night', '🌙 MacBook ניגש ל-dashboard בלילה', 'MacBook · 192.168.1.206',
+                  'dashboard (https) 443 ×40 · 03:12', 'בשעות הלילה 01:00–06:00', ['t', 'm', 'b', 'd'],
+                  {'key': 'test-night', 'ip': '192.168.1.206', 'ips': ['192.168.1.206'], 'night': 'test'}),
+        dev_alert('test:ssh', 'sshlogin', '🔑 כניסת SSH למשתמש ilyalibin',
+                  '160.79.104.10 · Anthropic, PBC (AS399358) · ✅ שירות מוכר: Anthropic', 'SSH 22 · ttys009 · %s' % when,
+                  'SSH לא מה-MacBook', ['t', 'm', 'b', 'd'], {'key': '160.79.104.10', 'ip': '160.79.104.10', 'ips': [], 'ssh': True}),
+        Alert('test:port', 'change', fmt_alert('🆕 פורט חדש פתוח לרשת', '', '*:4444 · תהליך: nc', 'שירות חדש מאזין לא רק על localhost'),
+              ['a', 'd'], {'key': 'port:*:4444', 'section': 'ports', 'item': '*:4444', 'value': 'nc'}),
+    ])
     for a in alerts:
         send_alert(ctx, a, test=True)
     return alerts
