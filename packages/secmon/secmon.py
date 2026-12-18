@@ -73,6 +73,19 @@ DEFAULT_CONFIG = {
     'mcp_container': 'parent-ai-mcp-1',
     'launch_dirs': ['~/Library/LaunchAgents', '/Library/LaunchAgents', '/Library/LaunchDaemons'],
     'ssh_files': ['~/.ssh/authorized_keys', '~/.ssh/authorized_keys2', '/etc/ssh/sshd_config', '/etc/ssh/sshd_config.d/*'],
+    # IP owner lookups (Team Cymru DNS + RDAP fallback, reverse DNS), cached in state/ipinfo.json.
+    'ipinfo': True,
+    'ipinfo_ttl_days': 7,
+    'oui_file': '~/.secmon/oui.txt',  # optional IEEE oui.txt or Wireshark manuf file, for MAC vendors
+    # Well-known services: an IP whose ASN or owner/PTR name matches is labelled "known service".
+    'known_services': [
+        {'name': 'Anthropic', 'asns': [399358], 'words': ['anthropic']},
+        {'name': 'Cloudflare', 'asns': [13335, 209242], 'words': ['cloudflare']},
+        {'name': 'Google', 'asns': [15169, 396982, 19527, 36040, 36492], 'words': ['google', '1e100', 'googleusercontent']},
+        {'name': 'Apple', 'asns': [714, 6185], 'words': ['apple', 'icloud']},
+        {'name': 'Telegram', 'asns': [62041, 62014, 59930, 44907, 211157], 'words': ['telegram']},
+        {'name': 'GitHub', 'asns': [36459], 'words': ['github']},
+    ],
     'cred_globs': ['~/parent-ai/.env', '~/parent-ai/.env.*', '~/.browser-runner/runner.env', '~/.browser-runner',
                    '~/.cloudflared/*.json', '~/.cloudflared/cert.pem', '~/.ssh', '~/.ssh/id_*', '~/.ssh/parent_ai_deploy',
                    '~/browser-agent/OWNER.md', '~/parent-ai/fetcher_state', '~/parent-ai/fetcher_state/*',
@@ -145,6 +158,20 @@ def is_private(ip):
     return a.is_private or a.is_link_local or a.is_loopback
 
 
+LAN_NETS = [ipaddress.ip_network(n) for n in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16',
+                                               '100.64.0.0/10', 'fc00::/7', 'fe80::/10')]
+
+
+def is_lan(ip):
+    """RFC1918, link-local, CGNAT, ULA: addresses only a local device can have (Python's is_private also
+    counts documentation ranges etc.)."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(a in n for n in LAN_NETS if n.version == a.version)
+
+
 class Ctx:
     """Paths, config, state and the command runner. Tests build one on a temp dir with fake commands."""
 
@@ -167,6 +194,10 @@ class Ctx:
         self.root_dir = cfg['root_dir']
         self.tz = ZoneInfo(cfg.get('tz') or 'Asia/Jerusalem') if ZoneInfo else None
         self._neigh = None
+        self._ipinfo = None        # cache (state/ipinfo.json), loaded on first use
+        self._ipinfo_dirty = False
+        self._lookup_budget = None  # deadline for network lookups in this process
+        self._oui = None
 
     # time
     def now(self):
@@ -215,6 +246,249 @@ class Ctx:
         except (OSError, subprocess.SubprocessError) as e:
             self.log('command %s failed: %s' % (key, e))
             return ''
+
+
+    def http_json(self, key, url, timeout=2):
+        if self.fake is not None:
+            v = self.fake.get(key)
+            return v(url) if callable(v) else v
+        try:
+            req = urllib.request.Request(url, headers={'Accept': 'application/rdap+json, application/json', 'User-Agent': 'secmon'})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read(500_000).decode('utf-8', 'replace'))
+        except Exception as e:  # noqa: BLE001
+            self.log('http %s failed: %s' % (key, str(e)[:120]))
+            return None
+
+
+# ---------------------------------------------------------------- IP owner (who is this IP?)
+# Deterministic, no LLM: Team Cymru's DNS (origin/asn TXT), RDAP if that has no name, reverse DNS.
+# Every lookup is short (≤2 s), the whole process gets a small time budget, failures show "unknown"
+# and never stop an alert. Results are cached for ipinfo_ttl_days (failures for 1 h).
+
+LOOKUP_BUDGET_S = 15
+UNKNOWN = 'unknown'
+
+
+def _dig(ctx, *args):
+    out = ctx.sh('dig', ['dig', '+short', '+time=2', '+tries=1'] + list(args), timeout=5)
+    return [l.strip().strip('"').strip() for l in (out or '').splitlines() if l.strip() and not l.startswith(';')]
+
+
+def cymru_lookup(ctx, ip):
+    """{'asn', 'prefix', 'cc', 'org'} from origin(6).asn.cymru.com + AS<n>.asn.cymru.com, or {}."""
+    a = ipaddress.ip_address(ip)
+    if a.version == 4:
+        q = '.'.join(reversed(str(a).split('.'))) + '.origin.asn.cymru.com'
+    else:
+        q = '.'.join(reversed(a.exploded.replace(':', ''))) + '.origin6.asn.cymru.com'
+    rows = _dig(ctx, 'TXT', q)
+    if not rows:
+        return {}
+    f = [x.strip() for x in rows[0].split('|')]
+    asn = (f[0].split() or [''])[0]
+    if not asn.isdigit():
+        return {}
+    out = {'asn': int(asn), 'prefix': f[1] if len(f) > 1 else '', 'cc': f[2] if len(f) > 2 else ''}
+    rows = _dig(ctx, 'TXT', 'AS%s.asn.cymru.com' % asn)
+    if rows:
+        g = [x.strip() for x in rows[0].split('|')]
+        if len(g) >= 5 and g[4]:
+            out['org'] = cymru_org_name(g[4])
+    return out
+
+
+def cymru_org_name(s):
+    """'ANTHROPIC - Anthropic, PBC, US' -> 'Anthropic, PBC'; 'CLOUDFLARENET, US' -> 'CLOUDFLARENET'."""
+    s = re.sub(r',\s*[A-Z]{2}$', '', s.strip())
+    if ' - ' in s:
+        s = s.split(' - ', 1)[1]
+    return s.strip()
+
+
+def rdap_lookup(ctx, ip):
+    d = ctx.http_json('rdap', 'https://rdap.org/ip/%s' % ip, timeout=2)
+    if not isinstance(d, dict):
+        return {}
+    out = {}
+    for e in d.get('entities') or []:
+        if not isinstance(e, dict) or not ({'registrant', 'administrative'} & set(e.get('roles') or [])):
+            continue
+        for item in (e.get('vcardArray') or [None, []])[1]:
+            if isinstance(item, list) and len(item) >= 4 and item[0] == 'fn' and isinstance(item[3], str):
+                out['org'] = item[3].strip()
+                break
+        if out.get('org'):
+            break
+    if not out.get('org') and isinstance(d.get('name'), str):
+        out['org'] = d['name']
+    asns = d.get('arin_originas0_originautnums') or []
+    if asns and str(asns[0]).isdigit():
+        out['asn'] = int(asns[0])
+    if isinstance(d.get('country'), str):
+        out['cc'] = d['country']
+    return out
+
+
+def ptr_lookup(ctx, ip):
+    rows = _dig(ctx, '-x', ip)
+    for r in rows:
+        if re.match(r'^[A-Za-z0-9._-]+\.?$', r):
+            return r.rstrip('.')
+    return ''
+
+
+def known_service(ctx, info):
+    text = ' '.join(str(info.get(k) or '') for k in ('org', 'ptr')).lower()
+    for svc in ctx.cfg.get('known_services') or []:
+        if info.get('asn') and info['asn'] in (svc.get('asns') or []):
+            return svc.get('name', '')
+        if any(re.search(r'(^|[^a-z0-9])%s([^a-z0-9]|$)' % re.escape(w.lower()), text) for w in svc.get('words') or []):
+            return svc.get('name', '')
+    return ''
+
+
+def ipinfo_cache(ctx):
+    if ctx._ipinfo is None:
+        ctx._ipinfo = ctx.get('ipinfo.json', {})
+    return ctx._ipinfo
+
+
+def save_ipinfo(ctx):
+    if not ctx._ipinfo_dirty or ctx._ipinfo is None:
+        return
+    ttl = ctx.cfg.get('ipinfo_ttl_days', 7) * 86400
+    now = ctx.now()
+    keep = {k: v for k, v in ctx._ipinfo.items() if now - v.get('ts', 0) < ttl}
+    if len(keep) > 3000:
+        keep = dict(sorted(keep.items(), key=lambda kv: -kv[1].get('ts', 0))[:3000])
+    try:
+        ctx.put('ipinfo.json', keep)
+        ctx._ipinfo_dirty = False
+    except OSError:
+        pass
+
+
+def public_ip_info(ctx, ip):
+    """Cached owner facts for a public IP: {'asn','org','cc','ptr','ok'} (ok False = lookup failed)."""
+    cache = ipinfo_cache(ctx)
+    now = ctx.now()
+    hit = cache.get(ip)
+    ttl = ctx.cfg.get('ipinfo_ttl_days', 7) * 86400 if (hit or {}).get('ok') else 3600
+    if hit and now - hit.get('ts', 0) < ttl:
+        return hit
+    if not ctx.cfg.get('ipinfo', True):
+        return {'ok': False}
+    if ctx._lookup_budget is None:
+        ctx._lookup_budget = time.monotonic() + LOOKUP_BUDGET_S
+    if time.monotonic() > ctx._lookup_budget:
+        return {'ok': False}  # out of time this run: not cached, next run tries again
+    info = {}
+    try:
+        info.update(cymru_lookup(ctx, ip))
+    except Exception as e:  # noqa: BLE001
+        ctx.log('cymru %s failed: %s' % (ip, e))
+    if not info.get('org') and time.monotonic() < ctx._lookup_budget:
+        try:
+            r = rdap_lookup(ctx, ip)
+            info.update({k: v for k, v in r.items() if v and not info.get(k)})
+        except Exception as e:  # noqa: BLE001
+            ctx.log('rdap %s failed: %s' % (ip, e))
+    try:
+        info['ptr'] = ptr_lookup(ctx, ip) if time.monotonic() < ctx._lookup_budget else ''
+    except Exception:  # noqa: BLE001
+        info['ptr'] = ''
+    info['ok'] = bool(info.get('org') or info.get('asn') or info.get('ptr'))
+    info['ts'] = now
+    cache[ip] = info
+    ctx._ipinfo_dirty = True
+    return info
+
+
+def load_oui(ctx):
+    if ctx._oui is None:
+        ctx._oui = {}
+        try:
+            with open(expand(ctx.cfg.get('oui_file') or ''), errors='replace') as f:
+                for line in f:
+                    m = (re.match(r'^([0-9A-Fa-f]{2})-([0-9A-Fa-f]{2})-([0-9A-Fa-f]{2})\s+\(hex\)\s+(.+)$', line)
+                         or re.match(r'^([0-9A-Fa-f]{2}):([0-9A-Fa-f]{2}):([0-9A-Fa-f]{2})\t(?:\S+\t)?(.+)$', line))
+                    if m:
+                        ctx._oui[':'.join(m.group(i) for i in (1, 2, 3)).lower()] = m.group(4).strip()
+        except OSError:
+            pass
+    return ctx._oui
+
+
+def mac_vendor(ctx, mac):
+    mac = norm_mac(mac)
+    if not mac:
+        return ''
+    v = load_oui(ctx).get(mac[:8])
+    if v:
+        return v
+    if int(mac[:2], 16) & 0x02:
+        return 'MAC אקראי (פרטיות)'
+    return ''
+
+
+def ip_info(ctx, ip, net=None, mac=''):
+    """Short 'who is this' for an IP, without the IP itself. Never raises; 'unknown' when nothing is known."""
+    try:
+        ip = norm_ip(ip)
+        if not ip:
+            return UNKNOWN
+        a = ipaddress.ip_address(ip)
+        if a.is_loopback or (net is not None and net.is_self(ip)):
+            return 'ה-Mac mini עצמו'
+        if is_lan(ip):
+            mac = mac or (net.mac_of(ip) if net is not None else '')
+            entry, kind = device_entry(ctx.cfg, ip, mac)
+            if entry and entry.get('name'):
+                return ('מועמד: ' if kind == 'candidate' else '') + entry['name']
+            parts = []
+            if net is not None and ip in net.gateways:
+                parts.append('הראוטר')
+            host = hostname_of(ctx, ip, net.gateways) if net is not None else ''
+            if host:
+                parts.append(host)
+            vendor = mac_vendor(ctx, mac)
+            if vendor:
+                parts.append(vendor)
+            return ' · '.join(parts) or 'רשת מקומית, %s' % UNKNOWN
+        if a.is_multicast or a.is_reserved or a.is_unspecified:
+            return 'כתובת מיוחדת'
+        info = public_ip_info(ctx, ip)
+        if not info.get('ok'):
+            return UNKNOWN
+        parts = []
+        org = info.get('org') or ''
+        if org or info.get('asn'):
+            parts.append(('%s (AS%s)' % (org, info['asn']) if org and info.get('asn') else org or 'AS%s' % info['asn']))
+        if info.get('ptr'):
+            parts.append(info['ptr'])
+        svc = known_service(ctx, info)
+        if svc:
+            parts.append('✅ שירות מוכר: %s' % svc)
+        elif info.get('cc'):
+            parts.append(info['cc'])
+        return ' · '.join(parts) or UNKNOWN
+    except Exception as e:  # noqa: BLE001
+        ctx.log('ip_info %s failed: %s' % (ip, e))
+        return UNKNOWN
+
+
+def ip_label(ctx, ip, net=None, mac=''):
+    """'160.79.104.10 · Anthropic, PBC (AS399358) · ✅ שירות מוכר: Anthropic'"""
+    return '%s · %s' % (ip, ip_info(ctx, ip, net, mac)) if ip else UNKNOWN
+
+
+def ip_labels(ctx, ips, net=None, limit=5):
+    ips = [i for i in ips if i]
+    out = [ip_label(ctx, i, net) for i in ips[:limit]]
+    if len(ips) > limit:
+        out.append('+%d נוספים' % (len(ips) - limit))
+    return out
 
 
 # ---------------------------------------------------------------- network identity
@@ -545,13 +819,19 @@ def describe_device(ctx, dev, net):
     parts = []
     if dev.get('email'):
         parts.append('Cloudflare Access: %s' % dev['email'])
-    if dev.get('ip'):
-        parts.append('IP %s' % dev['ip'])
+    ip = dev.get('ip')
+    if ip and not is_lan(ip):
+        parts.append('IP %s' % ip_label(ctx, ip, net))
+    elif ip:
+        parts.append('IP %s' % ip)
     if dev.get('mac'):
-        parts.append('MAC %s' % dev['mac'])
+        vendor = '' if dev.get('label') else mac_vendor(ctx, dev['mac'])
+        parts.append('MAC %s' % dev['mac'] + (' (%s)' % vendor if vendor else ''))
     host = dev.get('hostname')
     if host:
         parts.append('שם ברשת: %s' % host)
+    elif ip and is_lan(ip) and not dev.get('label'):
+        parts.append('שם ברשת: %s' % UNKNOWN)
     if dev.get('label'):
         parts.append('(%s)' % dev['label'])
     return ' · '.join(parts) or 'לא ידוע'
@@ -602,11 +882,12 @@ def analyze_access(ctx, net, events, alerts):
                 alerts.append(Alert('night:mcp:%s' % night_id(ctx, night[0]['ts']), 'night',
                                     '🌙 שימוש ב-MCP (mcp.chia.so) בשעות הלילה\nמתי: %s\nקריאות: %d\nמקור (Cloudflare): %s\n'
                                     'אם זה לא אתה — סוד ה-MCP דלף: החלף את MCP_SECRET.' % (
-                                        ctx.fmt_time(night[0]['ts']), len(night), ', '.join(sorted({e['ip'] for e in night if e['ip']})) or '?'),
+                                        ctx.fmt_time(night[0]['ts']), len(night),
+                                        '\n  '.join([''] + ip_labels(ctx, sorted({e['ip'] for e in night if e['ip']}), net)) or '?'),
                                     ['m', 'd'], dev, hours=7))
             if len(bad) >= 20:
                 alerts.append(Alert('mcpbad', 'spike', '🚨 %d ניסיונות ל-mcp.chia.so עם סוד שגוי (מאז הבדיקה הקודמת)\nמקורות: %s' % (
-                    len(bad), ', '.join(sorted({e['ip'] for e in bad if e['ip']})[:5]) or '?'), ['m', 'd'], dev, hours=6))
+                    len(bad), '\n  '.join([''] + ip_labels(ctx, sorted({e['ip'] for e in bad if e['ip']}), net)) or '?'), ['m', 'd'], dev, hours=6))
             continue
         night = [e for e in evs if in_night(ctx, e['ts'])]
         nid = night_id(ctx, night[0]['ts']) if night else ''
@@ -665,12 +946,14 @@ def analyze_counts(ctx, counts_hist, ssh_conns, sudo_n, logins_new, syn22, alert
     trusted15 = sum(c[4] if len(c) > 4 else 0 for c in counts_hist)
     fails = ssh15 - logins15 - trusted15
     if fails >= ctx.cfg['ssh_fail_threshold']:
-        top = ', '.join('%s ×%d' % (k, v) for k, v in sorted(syn22.items(), key=lambda x: -x[1])[:3])
+        top = ', '.join('%s ×%d' % (ip_label(ctx, k) if norm_ip(k) == k else k, v)
+                        for k, v in sorted(syn22.items(), key=lambda x: -x[1])[:3])
         alerts.append(Alert('sshfail', 'spike', '🚨 גל ניסיונות SSH: %d חיבורי SSH בלי כניסה אינטראקטיבית ב-15 הדקות האחרונות%s' % (
             fails, ('\nמקורות: ' + top) if top else ''), ['m', 'd'], {'key': 'sshfail'}, hours=1))
     for k, n in syn22.items():
         if n >= ctx.cfg['ssh_syn_threshold']:
-            alerts.append(Alert('sshsyn:%s' % k, 'spike', '🚨 %d חיבורי SSH ממכשיר אחד בזמן קצר\nמכשיר: %s' % (n, k),
+            who = ip_label(ctx, k) if norm_ip(k) == k else k + (' (%s)' % mac_vendor(ctx, k) if mac_vendor(ctx, k) else '')
+            alerts.append(Alert('sshsyn:%s' % k, 'spike', '🚨 %d חיבורי SSH ממכשיר אחד בזמן קצר\nמכשיר: %s' % (n, who),
                                 ['m', 'b', 'd'], {'key': k, 'ip': '' if norm_mac(k) == k else k,
                                                   'mac': k if norm_mac(k) == k else '', 'ips': []}, hours=1))
     if sudo15 >= ctx.cfg['sudo_threshold']:
@@ -944,6 +1227,7 @@ def heartbeat(ctx, extra=None):
 
 def check(ctx, init=False):
     now = ctx.now()
+    ctx._lookup_budget = None
     last = ctx.get('last.json', {})
     first_run = init or not last
     net = Net(ctx)
@@ -1031,6 +1315,7 @@ def check(ctx, init=False):
     ctx.put('offsets.json', offsets)
     ctx.put('last.json', {'ts': now, 'events': len(events), 'alerts': n, 'candidates': len(alerts)})
     trim_nginx_log(ctx)
+    save_ipinfo(ctx)
     heartbeat(ctx)
     return alerts
 
@@ -1227,6 +1512,10 @@ def details_text(ctx, net, rec):
         pass
     for e in ev[-15:]:
         lines.append('%s %s %s:%s ×%d %s' % (ctx.fmt_time(e['ts']), e['via'], e.get('ip', ''), e['port'], e['n'], e.get('sample', '')[:60]))
+    who_ips = sorted(ips | {e.get('ip') for e in ev if e.get('ip')})
+    if who_ips:
+        lines.append('— מי זה:')
+        lines += ip_labels(ctx, who_ips, net, limit=8)
     if key in ('sshfail', 'sudo'):
         out = ctx.sh('logshow', ['log', 'show', '--style', 'compact', '--last', '20m', '--predicate',
                                  'process == "sshd-session" OR process == "sudo"'], timeout=60)
@@ -1291,7 +1580,9 @@ def handle_item(ctx, item):
     text = ''
     markup = None
     if act == 'd':
+        ctx._lookup_budget = None  # a fresh lookup budget for this press (actions-loop is long-lived)
         text = details_text(ctx, net, rec)
+        save_ipinfo(ctx)
     elif act == 'm':
         until = ctx.now() + 24 * 3600
         if rec['kind'] == 'night' and t.get('night'):

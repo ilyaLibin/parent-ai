@@ -428,6 +428,156 @@ class ActionTests(Base):
         self.assertEqual(secmon.handle_item(ctx, {'kind': 'callback', 'act': 'b', 'tok': 'nope'}), 'stale')
 
 
+def fake_dig(table, calls=None):
+    """dig stand-in: maps the query name (last arg, or 'x:<ip>' for -x) to its +short output."""
+    def run(cmd):
+        q = 'x:' + cmd[-1] if '-x' in cmd else cmd[-1]
+        if calls is not None:
+            calls.append(q)
+        v = table.get(q, '')
+        if isinstance(v, Exception):
+            raise v
+        return v
+    return run
+
+
+ANTHROPIC_DIG = {
+    '10.104.79.160.origin.asn.cymru.com': '"399358 | 160.79.104.0/23 | US | arin | 2023-09-14"\n',
+    'AS399358.asn.cymru.com': '"399358 | US | arin | 2023-09-20 | ANTHROPIC - Anthropic, PBC, US"\n',
+    'x:160.79.104.10': 'api.anthropic.com.\n',
+    '9.113.0.203.origin.asn.cymru.com': '"64500 | 203.0.113.0/24 | CN | apnic | 2020-01-01"\n',
+    'AS64500.asn.cymru.com': '"64500 | CN | apnic | 2020-01-01 | EVILNET-AS Some Hosting Ltd, CN"\n',
+}
+
+
+class IpInfoTests(Base):
+    def ctx2(self, dig=None, rdap=None, calls=None):
+        self.fake['dig'] = fake_dig(dig if dig is not None else ANTHROPIC_DIG, calls)
+        if rdap is not None:
+            self.fake['rdap'] = rdap
+        return secmon.Ctx(home=self.home, now=self.t, fake=self.fake)
+
+    def test_public_ip_owner_asn_ptr_known_service(self):
+        ctx = self.ctx2()
+        self.assertEqual(secmon.ip_label(ctx, '160.79.104.10'),
+                         '160.79.104.10 · Anthropic, PBC (AS399358) · api.anthropic.com · ✅ שירות מוכר: Anthropic')
+
+    def test_unknown_public_ip_shows_country_not_known(self):
+        ctx = self.ctx2()
+        self.assertEqual(secmon.ip_info(ctx, '203.0.113.9'), 'EVILNET-AS Some Hosting Ltd (AS64500) · CN')
+
+    def test_cached_on_disk_for_7_days(self):
+        calls = []
+        ctx = self.ctx2(calls=calls)
+        secmon.ip_info(ctx, '160.79.104.10')
+        secmon.save_ipinfo(ctx)
+        self.assertEqual(len(calls), 3)
+        ctx = secmon.Ctx(home=self.home, now=self.t + 6 * 86400, fake=self.fake)
+        self.assertIn('Anthropic', secmon.ip_info(ctx, '160.79.104.10'))
+        self.assertEqual(len(calls), 3)  # from the cache
+        ctx = secmon.Ctx(home=self.home, now=self.t + 8 * 86400, fake=self.fake)
+        secmon.ip_info(ctx, '160.79.104.10')
+        self.assertEqual(len(calls), 6)  # expired: looked up again
+
+    def test_lookup_failure_is_unknown_and_retried_after_an_hour(self):
+        calls = []
+        ctx = self.ctx2(dig={'9.113.0.203.origin.asn.cymru.com': OSError('timeout')}, rdap=lambda url: None, calls=calls)
+        self.assertEqual(secmon.ip_info(ctx, '203.0.113.9'), 'unknown')
+        secmon.save_ipinfo(ctx)
+        n = len(calls)
+        ctx = secmon.Ctx(home=self.home, now=self.t + 600, fake=self.fake)
+        self.assertEqual(secmon.ip_info(ctx, '203.0.113.9'), 'unknown')
+        self.assertEqual(len(calls), n)
+        ctx = secmon.Ctx(home=self.home, now=self.t + 3700, fake=self.fake)
+        secmon.ip_info(ctx, '203.0.113.9')
+        self.assertGreater(len(calls), n)
+
+    def test_rdap_fallback_when_cymru_has_no_name(self):
+        rdap = {'name': 'NET-1', 'arin_originas0_originautnums': [36459],
+                'entities': [{'roles': ['registrant'], 'vcardArray': ['vcard', [['version', {}, 'text', '4.0'],
+                                                                             ['fn', {}, 'text', 'GitHub, Inc.']]]}]}
+        ctx = self.ctx2(dig={}, rdap=lambda url: rdap)
+        self.assertEqual(secmon.ip_info(ctx, '140.82.112.3'), 'GitHub, Inc. (AS36459) · ✅ שירות מוכר: GitHub')
+
+    def test_rdap_raising_is_unknown(self):
+        def boom(url):
+            raise ValueError('bad json')
+        ctx = self.ctx2(dig={}, rdap=boom)
+        self.assertEqual(secmon.ip_info(ctx, '140.82.112.3'), 'unknown')
+
+    def test_ipv6_cymru_query(self):
+        calls = []
+        ctx = self.ctx2(dig={}, rdap=lambda url: None, calls=calls)
+        secmon.ip_info(ctx, '2001:4860::2')
+        self.assertTrue(calls[0].endswith('.origin6.asn.cymru.com'))
+        self.assertTrue(calls[0].startswith('2.0.0.0.'))
+
+    def test_known_service_word_boundary(self):
+        ctx = self.ctx2()
+        self.assertEqual(secmon.known_service(ctx, {'org': 'Pineapple Hosting'}), '')
+        self.assertEqual(secmon.known_service(ctx, {'ptr': 'a1.icloud.com'}), 'Apple')
+        self.assertEqual(secmon.known_service(ctx, {'asn': 13335}), 'Cloudflare')
+
+    def test_lan_ips(self):
+        ctx = self.ctx2()
+        net = secmon.Net(ctx)
+        self.assertEqual(secmon.ip_info(ctx, '192.168.1.242', net), 'מקרר')        # baseline name
+        self.assertEqual(secmon.ip_info(ctx, '192.168.1.170', net), 'מועמד: iPhone?')
+        self.assertEqual(secmon.ip_info(ctx, '192.168.1.160', net), 'ה-Mac mini עצמו')
+        self.fake['host'] = '250.1.168.192.in-addr.arpa domain name pointer Kids-iPad.lan.\n'
+        self.assertEqual(secmon.ip_info(ctx, '192.168.1.250', net), 'Kids-iPad.lan · MAC אקראי (פרטיות)')
+        self.fake['host'] = ''
+        self.assertEqual(secmon.ip_info(ctx, '192.168.1.99', net), 'רשת מקומית, unknown')
+
+    def test_oui_vendor_from_local_file(self):
+        oui = os.path.join(self.dir, 'oui.txt')
+        with open(oui, 'w') as f:
+            f.write('60-D8-A4   (hex)\t\tVantiva Connected Home\nAC:27:6E\tEspressif\tEspressif Inc.\n')
+        self.cfg['oui_file'] = oui
+        with open(os.path.join(self.home, 'config.json'), 'w') as f:
+            json.dump(self.cfg, f)
+        ctx = self.ctx2()
+        self.assertEqual(secmon.mac_vendor(ctx, '60:d8:a4:ee:25:bd'), 'Vantiva Connected Home')
+        self.assertEqual(secmon.mac_vendor(ctx, 'ac:27:6e:d2:09:e4'), 'Espressif Inc.')
+        self.assertEqual(secmon.mac_vendor(ctx, '00:11:22:33:44:55'), '')
+        net = secmon.Net(ctx)
+        self.assertEqual(secmon.ip_info(ctx, '192.168.1.1', net), 'הראוטר · Vantiva Connected Home')
+
+    def test_mcp_night_alert_names_the_owner(self):
+        n = at(2)
+        utc = datetime.datetime.fromtimestamp(n - 60, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000000000Z')
+        self.fake['mcp'] = '%s [mcp-access] ok=1 cf=160.79.104.10\n' % utc
+        self.fake['dig'] = fake_dig(ANTHROPIC_DIG)
+        self.run_check(t=n)
+        msgs = self.messages()
+        self.assertEqual(len(msgs), 1, msgs)
+        self.assertIn('160.79.104.10 · Anthropic, PBC (AS399358) · api.anthropic.com · ✅ שירות מוכר: Anthropic', msgs[0])
+        self.assertIn('160.79.104.10', json.load(open(os.path.join(self.home, 'state', 'ipinfo.json'))))
+
+    def test_alert_still_sent_when_lookups_fail(self):
+        def broken(cmd):
+            raise RuntimeError('dig exploded')
+        self.fake['dig'] = broken
+        self.fake['rdap'] = lambda url: (_ for _ in ()).throw(OSError('down'))
+        utc = datetime.datetime.fromtimestamp(self.t + 200, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000000000Z')
+        line = '%.3f\t127.0.0.1\t198.51.100.7\tstranger@x.com\tbrain.chia.so\t443\tGET\t/\t200\tcurl\n' % (self.t + 200)
+        with open(self.nginx, 'a') as f:
+            f.write(line)
+        self.run_check(t=self.t + 300)
+        msgs = self.messages()
+        self.assertEqual(len(msgs), 1, msgs)
+        self.assertIn('IP 198.51.100.7 · unknown', msgs[0])
+
+    def test_details_lists_who_each_ip_is(self):
+        self.fake['dig'] = fake_dig(ANTHROPIC_DIG)
+        with open(os.path.join(self.home, 'state', 'events.jsonl'), 'w') as f:
+            f.write(json.dumps({'ts': self.t, 'last': self.t, 'mac': '', 'ip': '203.0.113.9', 'port': 443, 'via': 'tunnel',
+                                'n': 2, 'email': '', 'sample': 'GET /'}) + '\n')
+        ctx = secmon.Ctx(home=self.home, now=self.t, fake=self.fake)
+        txt = secmon.details_text(ctx, secmon.Net(ctx), {'target': {'key': '203.0.113.9', 'ip': '203.0.113.9', 'ips': []}})
+        self.assertIn('— מי זה:\n203.0.113.9 · EVILNET-AS Some Hosting Ltd (AS64500) · CN', txt)
+
+
 class ParseTests(unittest.TestCase):
     def test_spoofed_cf_header_from_lan_is_not_tunnel(self):
         e = secmon.parse_nginx_line('1.0\t192.168.1.250\t8.8.8.8\tme@x.com\tbrain.local\t443\tGET\t/\t200\tcurl')
