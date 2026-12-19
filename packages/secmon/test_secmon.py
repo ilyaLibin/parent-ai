@@ -467,9 +467,9 @@ def fake_dig(table, calls=None):
 
 
 ANTHROPIC_DIG = {
-    '10.104.79.160.origin.asn.cymru.com': '"399358 | 160.79.104.0/23 | US | arin | 2023-09-14"\n',
+    '10.120.79.160.origin.asn.cymru.com': '"399358 | 160.79.120.0/23 | US | arin | 2023-09-14"\n',
     'AS399358.asn.cymru.com': '"399358 | US | arin | 2023-09-20 | ANTHROPIC - Anthropic, PBC, US"\n',
-    'x:160.79.104.10': 'api.anthropic.com.\n',
+    'x:160.79.120.10': 'api.anthropic.com.\n',
     '9.113.0.203.origin.asn.cymru.com': '"64500 | 203.0.113.0/24 | CN | apnic | 2020-01-01"\n',
     'AS64500.asn.cymru.com': '"64500 | CN | apnic | 2020-01-01 | EVILNET-AS Some Hosting Ltd, CN"\n',
 }
@@ -484,8 +484,8 @@ class IpInfoTests(Base):
 
     def test_public_ip_owner_asn_ptr_known_service(self):
         ctx = self.ctx2()
-        self.assertEqual(secmon.ip_label(ctx, '160.79.104.10'),
-                         '160.79.104.10 · Anthropic, PBC (AS399358) · api.anthropic.com · ✅ שירות מוכר: Anthropic')
+        self.assertEqual(secmon.ip_label(ctx, '160.79.120.10'),
+                         '160.79.120.10 · Anthropic, PBC (AS399358) · api.anthropic.com · ✅ שירות מוכר: Anthropic')
 
     def test_unknown_public_ip_shows_country_not_known(self):
         ctx = self.ctx2()
@@ -494,14 +494,14 @@ class IpInfoTests(Base):
     def test_cached_on_disk_for_7_days(self):
         calls = []
         ctx = self.ctx2(calls=calls)
-        secmon.ip_info(ctx, '160.79.104.10')
+        secmon.ip_info(ctx, '160.79.120.10')
         secmon.save_ipinfo(ctx)
         self.assertEqual(len(calls), 3)
         ctx = secmon.Ctx(home=self.home, now=self.t + 6 * 86400, fake=self.fake)
-        self.assertIn('Anthropic', secmon.ip_info(ctx, '160.79.104.10'))
+        self.assertIn('Anthropic', secmon.ip_info(ctx, '160.79.120.10'))
         self.assertEqual(len(calls), 3)  # from the cache
         ctx = secmon.Ctx(home=self.home, now=self.t + 8 * 86400, fake=self.fake)
-        secmon.ip_info(ctx, '160.79.104.10')
+        secmon.ip_info(ctx, '160.79.120.10')
         self.assertEqual(len(calls), 6)  # expired: looked up again
 
     def test_lookup_failure_is_unknown_and_retried_after_an_hour(self):
@@ -571,14 +571,57 @@ class IpInfoTests(Base):
     def test_mcp_night_alert_names_the_owner(self):
         n = at(2)
         utc = datetime.datetime.fromtimestamp(n - 60, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000000000Z')
-        self.fake['mcp'] = '%s [mcp-access] ok=1 cf=160.79.104.10\n' % utc
+        self.fake['mcp'] = '%s [mcp-access] ok=1 cf=160.79.120.10\n' % utc
         self.fake['dig'] = fake_dig(ANTHROPIC_DIG)
         self.run_check(t=n)
         msgs = self.messages()
         self.assertEqual(len(msgs), 1, msgs)
-        self.assertIn('מי: 160.79.104.10 · Anthropic, PBC (AS399358) · api.anthropic.com · ✅ שירות מוכר: Anthropic', msgs[0])
+        self.assertIn('מי: 160.79.120.10 · Anthropic, PBC (AS399358) · api.anthropic.com · ✅ שירות מוכר: Anthropic', msgs[0])
         self.assertTrue(msgs[0].startswith('🌙 שימוש ב-MCP בלילה\n'))
-        self.assertIn('160.79.104.10', json.load(open(os.path.join(self.home, 'state', 'ipinfo.json'))))
+        self.assertIn('160.79.120.10', json.load(open(os.path.join(self.home, 'state', 'ipinfo.json'))))
+
+    def mcp_lines(self, *items):
+        out = ''
+        for ts, ip in items:
+            utc = datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000000000Z')
+            out += '%s [mcp-access] ok=1 cf=%s\n' % (utc, ip)
+        return out
+
+    def test_anthropic_range_beats_asn_lookup(self):
+        calls = []
+        ctx = self.ctx2(calls=calls)
+        self.assertEqual(secmon.ip_info(ctx, '160.79.106.190'),
+                         'Anthropic — שרתי claude.ai (connector) · ✅ שירות מוכר: Anthropic')
+        self.assertEqual(calls, [])
+
+    def test_mcp_scheduled_task_window_is_quiet(self):
+        n = at(4, 10)
+        self.fake['mcp'] = self.mcp_lines((at(3, 45), '160.79.106.190'), (at(4, 2), '160.79.106.37'))
+        self.run_check(t=n)
+        self.assertEqual(self.messages(), [])
+
+    def test_mcp_in_window_from_other_ip_still_alerts(self):
+        n = at(4, 10)
+        self.fake['mcp'] = self.mcp_lines((at(4, 2), '160.79.106.37'), (at(4, 3), '203.0.113.9'))
+        self.run_check(t=n)
+        msgs = self.messages()
+        self.assertEqual(len(msgs), 1, msgs)
+        self.assertIn('203.0.113.9', msgs[0])
+        self.assertNotIn('160.79.106.37', msgs[0])
+
+    def test_mcp_anthropic_outside_window_alerts(self):
+        n = at(2, 10)
+        self.fake['mcp'] = self.mcp_lines((at(2, 2), '160.79.106.37'))
+        self.run_check(t=n)
+        msgs = self.messages()
+        self.assertEqual(len(msgs), 1, msgs)
+        self.assertIn('Anthropic — שרתי claude.ai', msgs[0])
+
+    def test_mcp_too_many_calls_in_window_alerts(self):
+        n = at(4, 30)
+        self.fake['mcp'] = self.mcp_lines(*[(at(4, 0) + i, '160.79.106.37') for i in range(101)])
+        self.run_check(t=n)
+        self.assertEqual(len(self.messages()), 1)
 
     def test_alert_still_sent_when_lookups_fail(self):
         def broken(cmd):

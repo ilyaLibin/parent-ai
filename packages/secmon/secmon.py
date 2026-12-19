@@ -71,6 +71,12 @@ DEFAULT_CONFIG = {
     'root_dir': '/var/log/secmon',
     'nginx_log': '/opt/homebrew/var/log/nginx/secmon.log',
     'mcp_container': 'parent-ai-mcp-1',
+    # Night MCP calls that are expected: the owner's claude.ai scheduled tasks that use the connector. A night call is
+    # not alerted when it falls in one of these windows (local time) AND every caller IP is in Anthropic's range, and
+    # there are at most mcp_expected_max of them. secmon can't read the claude.ai schedule, so mirror it here.
+    # Morning brief: cron 06:01 UTC, but claude.ai starts it ~4 h early (fired 04:01, connector warm-up 03:45).
+    'mcp_expected': [{'name': 'Morning brief', 'from': '03:30', 'to': '04:45'}],
+    'mcp_expected_max': 100,
     'launch_dirs': ['~/Library/LaunchAgents', '/Library/LaunchAgents', '/Library/LaunchDaemons'],
     'ssh_files': ['~/.ssh/authorized_keys', '~/.ssh/authorized_keys2', '/etc/ssh/sshd_config', '/etc/ssh/sshd_config.d/*'],
     # IP owner lookups (Team Cymru DNS + RDAP fallback, reverse DNS), cached in state/ipinfo.json.
@@ -79,7 +85,10 @@ DEFAULT_CONFIG = {
     'oui_file': '~/.secmon/oui.txt',  # optional IEEE oui.txt or Wireshark manuf file, for MAC vendors
     # Well-known services: an IP whose ASN or owner/PTR name matches is labelled "known service".
     'known_services': [
-        {'name': 'Anthropic', 'asns': [399358], 'words': ['anthropic']},
+        # 160.79.104.0/21 is Anthropic's published egress range (claude.ai connectors, scheduled tasks). Part of it is
+        # announced through Google (AS396982), so ASN lookups say "Google LLC" — the range wins over the lookup.
+        {'name': 'Anthropic', 'asns': [399358], 'words': ['anthropic'], 'cidrs': ['160.79.104.0/21'],
+         'range_label': 'Anthropic — שרתי claude.ai (connector)'},
         {'name': 'Cloudflare', 'asns': [13335, 209242], 'words': ['cloudflare']},
         {'name': 'Google', 'asns': [15169, 396982, 19527, 36040, 36492], 'words': ['google', '1e100', 'googleusercontent']},
         {'name': 'Apple', 'asns': [714, 6185], 'words': ['apple', 'icloud']},
@@ -338,6 +347,22 @@ def ptr_lookup(ctx, ip):
     return ''
 
 
+def known_range(ctx, ip):
+    """The known_services entry whose published CIDRs contain ip, or None."""
+    try:
+        a = ipaddress.ip_address(norm_ip(ip))
+    except ValueError:
+        return None
+    for svc in ctx.cfg.get('known_services') or []:
+        for c in svc.get('cidrs') or []:
+            try:
+                if a in ipaddress.ip_network(c, strict=False):
+                    return svc
+            except ValueError:
+                continue
+    return None
+
+
 def known_service(ctx, info):
     text = ' '.join(str(info.get(k) or '') for k in ('org', 'ptr')).lower()
     for svc in ctx.cfg.get('known_services') or []:
@@ -458,6 +483,9 @@ def ip_info(ctx, ip, net=None, mac=''):
             return ' · '.join(parts) or 'רשת מקומית, %s' % UNKNOWN
         if a.is_multicast or a.is_reserved or a.is_unspecified:
             return 'כתובת מיוחדת'
+        svc = known_range(ctx, ip)
+        if svc:
+            return '%s · ✅ שירות מוכר: %s' % (svc.get('range_label') or svc.get('name', ''), svc.get('name', ''))
         info = public_ip_info(ctx, ip)
         if not info.get('ok'):
             return UNKNOWN
@@ -851,10 +879,24 @@ def span(ctx, first, last):
     return hhmm(ctx, first) + ('' if last - first < 60 else '–' + hhmm(ctx, last))
 
 
-def in_night(ctx, ts):
-    start, end = ctx.cfg['night']
+def in_window(ctx, ts, start, end):
     t = ctx.local(ts).strftime('%H:%M')
     return start <= t < end if start < end else (t >= start or t < end)
+
+
+def in_night(ctx, ts):
+    return in_window(ctx, ts, *ctx.cfg['night'])
+
+
+def expected_mcp(ctx, e):
+    """Name of the configured scheduled task this night MCP call belongs to, or ''."""
+    svc = known_range(ctx, e.get('ip', ''))
+    if not svc or svc.get('name') != 'Anthropic':
+        return ''
+    for w in ctx.cfg.get('mcp_expected') or []:
+        if w.get('from') and w.get('to') and in_window(ctx, e['ts'], w['from'], w['to']):
+            return w.get('name') or 'scheduled task'
+    return ''
 
 
 def night_id(ctx, ts):
@@ -947,6 +989,12 @@ def analyze_access(ctx, net, events, alerts):
         if k == 'mcp':
             bad = [e for e in evs if not e.get('ok')]
             night = [e for e in evs if e.get('ok') and in_night(ctx, e['ts'])]
+            expected = [e for e in night if expected_mcp(ctx, e)]
+            if expected and len(expected) <= ctx.cfg.get('mcp_expected_max', 100):
+                names = sorted({expected_mcp(ctx, e) for e in expected})
+                ctx.log('mcp: %d night call(s) %s from Anthropic during %s — expected, no alert'
+                        % (len(expected), span(ctx, expected[0]['ts'], expected[-1]['ts']), ', '.join(names)))
+                night = [e for e in night if not expected_mcp(ctx, e)]
             if night:
                 srcs = sorted({e['ip'] for e in night if e['ip']})
                 alerts.append(dev_alert('night:mcp:%s' % night_id(ctx, night[0]['ts']), 'night', '🌙 שימוש ב-MCP בלילה',
