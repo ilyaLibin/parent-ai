@@ -45,6 +45,7 @@ task.post('/agent/run', async (c) => {
     image: body.image,
     audio: body.audio,
     chatId: body.chatId,
+    userText: body.prompt ?? '',
   });
 
   console.log(`[api] Ad-hoc agent done: success=${result.success}, steps=${result.steps.length}`);

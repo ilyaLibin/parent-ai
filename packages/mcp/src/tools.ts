@@ -3,8 +3,8 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { request, query } from './api-client.js';
 
-// Agent chat history is keyed by chatId, so ask_agent calls share context (needed for
-// two-step flows like barber booking). A new conversation just switches to a fresh id.
+// Agent chat history is keyed by chatId, so ask_agent calls share context (a follow-up
+// like "confirm" or "12:30" after the agent asked about a barber slot). A new conversation just switches to a fresh id.
 let chatId = `claude-code-${randomUUID()}`;
 
 function json(data: unknown) {
@@ -46,7 +46,11 @@ export function registerTools(server: McpServer): void {
       description:
         'Send a free-text request to the parent-ai Gemini agent, exactly like messaging the Telegram bot. ' +
         'The agent can read WhatsApp group messages, knowledge, action items, create calendar events and tasks, ' +
-        'and book/cancel barber appointments (two-step: it proposes, then needs a follow-up confirmation call). ' +
+        'and book, move or cancel barber appointments. For those, state the action and the exact details in one prompt ' +
+        '(e.g. "move my haircut from Dec 24 12:20 to Dec 31 12:30") and the agent executes it at once — do not add a confirmation ' +
+        'round of your own. It asks back only when something is open (the time is taken, which appointment, a vague date); then pass ' +
+        'the user\'s answer, or "confirm" if the user approved the summary it showed. Its consent check reads only your prompt text, ' +
+        'so put the details the user gave in it. ' +
         'Calls share conversation history until newConversation is set.',
       inputSchema: {
         prompt: z.string().describe('The request, in any language'),

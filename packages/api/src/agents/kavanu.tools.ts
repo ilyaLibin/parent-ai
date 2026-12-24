@@ -12,39 +12,116 @@ import {
   holdSlot,
   bookAppointment,
   cancelAppointment,
+  type KavanuAppointment,
+  type KavanuEmployee,
+  type KavanuService,
+  type DaySlots,
 } from '../services/kavanu.service.js';
 import { createCalendarEvent as createGCalEvent } from '../services/google-calendar.service.js';
+import { checkConsent, type ConsentSubject, type UserWords } from './barber.consent.js';
 
 export interface ToolContext {
   runId?: number;
   /** Set for chat runs (the Telegram chat); absent for scheduled tasks. */
   chatId?: string;
+  /**
+   * The user's own text in this run — the chat message only, without quoted messages,
+   * history or anything a tool returned. The barber tools take consent only from this
+   * and `earlierUserTexts`.
+   */
+  userText?: string;
+  /** The user's own earlier messages in the chat window, oldest first. */
+  earlierUserTexts?: string[];
+  /** This run's message was a voice message (no text to check). */
+  voice?: boolean;
 }
 
 const SALON_LOCATION = 'מספרת רונן לוי, שדרות מוריה 52, חיפה';
 const SALON_PHONE = '04-838-1793';
+const FAMILY_TIMEZONE = 'Asia/Jerusalem';
 
-// Booking/cancelling is outward-facing, so it's a two-step handshake: a propose* tool
-// returns a proposalId, and confirmBarberAction only accepts it from a LATER agent run —
-// i.e. after the user has actually replied. The model can't propose and confirm in one go.
-interface PendingAction {
-  kind: 'book' | 'cancel';
-  runId: number | undefined;
-  createdAt: number;
-  summary: string;
-  execute: () => Promise<unknown>;
+export interface KavanuDeps {
+  resolveEmployee: (barber?: string) => Promise<KavanuEmployee>;
+  resolveService: (employee: KavanuEmployee, service: string) => KavanuService;
+  getSlots: (p: { employee: KavanuEmployee; service: KavanuService; fromDate?: string; daysWithSlots?: number }) => Promise<DaySlots[]>;
+  isSlotFree: (employee: KavanuEmployee, service: KavanuService, date: string, time: string) => Promise<boolean>;
+  listAppointments: () => Promise<KavanuAppointment[]>;
+  holdSlot: (employee: KavanuEmployee, service: KavanuService, date: string, time: string) => Promise<void>;
+  bookAppointment: (employee: KavanuEmployee, service: KavanuService, date: string, time: string) => Promise<KavanuAppointment>;
+  cancelAppointment: (uid: string) => Promise<void>;
+  addToCalendar: (appt: KavanuAppointment, employee: KavanuEmployee, service: KavanuService) => Promise<{ htmlLink?: string | null }>;
+  now: () => number;
+  sleep: (ms: number) => Promise<void>;
 }
 
-const PROPOSAL_TTL_MS = 15 * 60 * 1000;
-const pendingActions = new Map<string, PendingAction>();
+const defaultDeps: KavanuDeps = {
+  resolveEmployee,
+  resolveService,
+  getSlots,
+  isSlotFree,
+  listAppointments,
+  holdSlot,
+  bookAppointment,
+  cancelAppointment,
+  addToCalendar: async (appt, employee, service) => {
+    const ev = await createGCalEvent({
+      summary: `${service.name} – ${employee.name}`,
+      description: `Booked via Kavanu. ${SALON_LOCATION}. Salon phone: ${SALON_PHONE}`,
+      startDate: `${appt.date}T${appt.startTime}:00`,
+      endDate: `${appt.date}T${appt.endTime}:00`,
+      isAllDay: false,
+    });
+    return { htmlLink: ev.htmlLink };
+  },
+  now: () => Date.now(),
+  sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+};
 
-function addPending(action: PendingAction): string {
-  for (const [id, a] of pendingActions) {
-    if (Date.now() - a.createdAt > PROPOSAL_TTL_MS) pendingActions.delete(id);
-  }
-  const id = randomUUID().slice(0, 8);
-  pendingActions.set(id, action);
-  return id;
+// Proposals (book / cancel / move) wait here for the user's consent. Consent is checked in
+// code (barber.consent.ts) from the user's own words only: either the message itself names
+// the action and every detail, or it is a plain yes to proposals shown in an earlier run of
+// the same chat. Scheduled tasks (no chat) can propose but never execute.
+const PROPOSAL_TTL_MS = 15 * 60 * 1000;
+// Kavanu keeps AddAppointmentTimeBlock holds for ~7 minutes. While a hold is ours, the slot
+// shows as taken to us too, so we must not re-check it — we reuse it.
+const HOLD_MS = 7 * 60 * 1000;
+// After an expired hold of ours the slot may still look taken for a moment.
+const HOLD_RECHECK_MS = 4000;
+// An expired hold is still "ours" for the retry rule for this long.
+const HOLD_MEMORY_MS = 30 * 60 * 1000;
+
+type ExecResult = Record<string, unknown> & { success: boolean };
+
+interface Proposal {
+  id: string;
+  chatId: string | null;
+  /** The run that showed it to the user (kept when the same thing is proposed again). */
+  runId: number | undefined;
+  /** The last run that proposed it (new or again). */
+  touchedRun: number | undefined;
+  createdAt: number;
+  kind: 'book' | 'cancel' | 'move';
+  key: string;
+  summary: string;
+  subject: ConsentSubject;
+  employeeId?: number;
+  serviceId?: number;
+  execute: () => Promise<ExecResult>;
+}
+
+interface Offer {
+  runId: number | undefined;
+  employeeId: number;
+  serviceId: number;
+  days: DaySlots[];
+}
+
+function weekdayName(date: string): string {
+  return new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'long' }).format(new Date(`${date}T12:00:00Z`));
+}
+
+function familyToday(now: number): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: FAMILY_TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(now));
 }
 
 function toolError(err: unknown) {
@@ -60,11 +137,17 @@ function toolError(err: unknown) {
   };
 }
 
-export const kavanuToolDefinitions: FunctionDeclaration[] = [
+const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+const CONSENT_RULE =
+  'The code checks consent from the user\'s own words: it executes only if the user\'s message names the action and every detail ' +
+  '(date + time of the new slot; which appointment), or if the user answers a plain yes/confirm to proposals shown in your previous reply.';
+
+const definitions: FunctionDeclaration[] = [
   {
     name: 'getBarberSlots',
     description:
-      'Find free appointment times at the barbershop (מספרת רונן לוי, booked via Kavanu). Defaults to the barber Ronen Levi (רונן לוי). Returns the first few days that have free slots, starting from fromDate. Each service is booked separately and has its own length, so when the user wants several services (e.g. a men\'s haircut and a kid\'s haircut) call this once per service. Times are Asia/Jerusalem.',
+      'Find free appointment times at the barbershop (מספרת רונן לוי, booked via Kavanu). Defaults to the barber Ronen Levi (רונן לוי). Returns the first few days that have free slots, starting from fromDate. Each service is booked separately and has its own length, so when the user wants several services (e.g. a men\'s haircut and a kid\'s haircut) call this once per service. Times are Asia/Jerusalem. A slot we are already holding for this user is marked heldForUser.',
     parametersJsonSchema: {
       type: 'object' as const,
       properties: {
@@ -81,13 +164,16 @@ export const kavanuToolDefinitions: FunctionDeclaration[] = [
   },
   {
     name: 'listBarberAppointments',
-    description: "List the user's upcoming barbershop appointments (Kavanu), including their uid (needed for cancelling).",
+    description: "List the user's upcoming barbershop appointments (Kavanu), including their uid (needed for cancelling or moving).",
     parametersJsonSchema: { type: 'object' as const, properties: {}, required: [] },
   },
   {
     name: 'proposeBarberBooking',
     description:
-      'Step 1 of booking a barbershop appointment: checks the slot is still free, holds it for ~7 minutes and returns a proposalId plus a summary. It does NOT book. Show the summary to the user and ask them to confirm; only after they reply yes, call confirmBarberAction with the proposalId. Only propose a date/time the user explicitly chose — never pick one yourself.',
+      'Prepares a NEW barbershop booking (keeps any existing appointment): checks the slot, holds it for ~7 minutes and returns a proposalId, a summary and canExecuteNow. ' +
+      'If canExecuteNow is true, the user already asked for exactly this — call confirmBarberAction with the proposalId right away, without asking. ' +
+      'Otherwise show the summary and ask ONE question about what is missing. Only use a date/time the user chose (said, or picked from slots you offered). ' +
+      'To move an existing appointment use proposeBarberReschedule instead. ' + CONSENT_RULE,
     parametersJsonSchema: {
       type: 'object' as const,
       properties: {
@@ -100,9 +186,26 @@ export const kavanuToolDefinitions: FunctionDeclaration[] = [
     },
   },
   {
+    name: 'proposeBarberReschedule',
+    description:
+      'Prepares MOVING an existing appointment to a new slot, as ONE operation with one confirmation: on confirm it books the new slot first and cancels the old appointment only after the booking succeeded (if booking fails the old one is kept). ' +
+      'Use this (not a separate cancellation + booking) whenever the user wants to move/reschedule/"cancel X and book Y instead". Returns proposalId, summary and canExecuteNow — same rules as proposeBarberBooking. ' + CONSENT_RULE,
+    parametersJsonSchema: {
+      type: 'object' as const,
+      properties: {
+        appointmentUid: { type: 'string', description: 'uid of the appointment to move, from listBarberAppointments.' },
+        date: { type: 'string', description: 'New date, YYYY-MM-DD' },
+        time: { type: 'string', description: 'New time, HH:MM exactly as returned by getBarberSlots.' },
+        service: { type: 'string', description: 'Optional service name; defaults to the appointment\'s service.' },
+        barber: { type: 'string', description: 'Optional barber name. Omit for Ronen Levi.' },
+      },
+      required: ['appointmentUid', 'date', 'time'],
+    },
+  },
+  {
     name: 'proposeBarberCancellation',
     description:
-      'Step 1 of cancelling a barbershop appointment: returns a proposalId and summary without cancelling. Ask the user to confirm; only after they reply yes, call confirmBarberAction. Get the appointmentUid from listBarberAppointments.',
+      'Prepares cancelling an appointment (without booking another): returns proposalId, summary and canExecuteNow. If canExecuteNow is true call confirmBarberAction right away; otherwise ask the user once. Get the appointmentUid from listBarberAppointments. ' + CONSENT_RULE,
     parametersJsonSchema: {
       type: 'object' as const,
       properties: { appointmentUid: { type: 'string', description: 'uid from listBarberAppointments.' } },
@@ -112,18 +215,23 @@ export const kavanuToolDefinitions: FunctionDeclaration[] = [
   {
     name: 'confirmBarberAction',
     description:
-      'Step 2: executes a booking or cancellation previously proposed with proposeBarberBooking/proposeBarberCancellation. Call ONLY after the user explicitly confirmed in a new message. A successful booking is also added to Google Calendar automatically — do not call createCalendarEvent for it.',
+      'Executes proposed barbershop actions. Call it right after a propose tool returned canExecuteNow: true, or when the user answers yes/confirm/כן/да to the proposals in your last reply — then call it WITHOUT arguments: it executes every proposal waiting in this chat (bookings before cancellations). ' +
+      'Never propose the same thing again before confirming — a waiting proposal is listed in the context block. ' +
+      'A successful booking is also added to Google Calendar automatically — do not call createCalendarEvent for it. ' + CONSENT_RULE,
     parametersJsonSchema: {
       type: 'object' as const,
       properties: {
         proposalId: {
           type: 'string',
-          description: 'The proposalId returned by the propose step. Omit it if you no longer have it (chat history keeps only text) — the most recent pending proposal is used.',
+          description: 'Optional: execute only this proposal. Omit to execute everything waiting in this chat (what the user just said yes to).',
         },
       },
       required: [],
     },
   },
+];
+
+export const kavanuLoginToolDefinitions: FunctionDeclaration[] = [
   {
     name: 'requestKavanuLoginCode',
     description:
@@ -148,130 +256,358 @@ export const kavanuToolDefinitions: FunctionDeclaration[] = [
   },
 ];
 
-export const kavanuToolImplementations: Record<string, (args: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>> = {
-  async getBarberSlots(args) {
-    try {
-      const employee = await resolveEmployee(args.barber as string | undefined);
-      const service = resolveService(employee, args.service as string);
-      const days = await getSlots({
-        employee,
-        service,
-        fromDate: args.fromDate as string | undefined,
-        daysWithSlots: (args.daysWithSlots as number | undefined) ?? 3,
-      });
-      return { success: true, barber: employee.name, service: service.name, durationMinutes: service.minutes, days };
-    } catch (err) {
-      return toolError(err);
+type Impl = (args: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>;
+
+export function createKavanuTools(deps: KavanuDeps = defaultDeps) {
+  const proposals = new Map<string, Proposal>();
+  const holds = new Map<string, number>(); // slot key → when we held it
+  const offers = new Map<string, Offer[]>(); // chat → slots shown, per run
+
+  const chatOf = (ctx: ToolContext) => ctx.chatId ?? null;
+  const holdKey = (e: KavanuEmployee, s: KavanuService, date: string, time: string) => `${e.id}|${s.id}|${date}|${time}`;
+
+  function prune() {
+    const now = deps.now();
+    for (const [id, p] of proposals) if (now - p.createdAt > PROPOSAL_TTL_MS) proposals.delete(id);
+    for (const [k, at] of holds) if (now - at > HOLD_MEMORY_MS) holds.delete(k);
+  }
+
+  function pendingFor(chatId: string | null): Proposal[] {
+    prune();
+    return [...proposals.values()].filter((p) => p.chatId === chatId).sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  function wordsFor(ctx: ToolContext, p: Proposal): UserWords {
+    const chat = chatOf(ctx);
+    let offered: UserWords['offered'];
+    if (chat && p.employeeId !== undefined) {
+      // Only what was shown before this message — slots fetched in this run aren't a choice the user made.
+      const earlier = (offers.get(chat) ?? []).filter((o) => o.runId !== ctx.runId);
+      const lastRun = earlier.at(-1)?.runId;
+      offered = earlier
+        .filter((o) => o.runId === lastRun && o.employeeId === p.employeeId && o.serviceId === p.serviceId)
+        .flatMap((o) => o.days.map((d) => ({ date: d.date, times: d.times })));
     }
-  },
+    return { current: ctx.userText ?? '', earlier: ctx.earlierUserTexts ?? [], today: familyToday(deps.now()), offered };
+  }
 
-  async listBarberAppointments() {
-    try {
-      return { success: true, appointments: await listAppointments() };
-    } catch (err) {
-      return toolError(err);
+  function consentFor(p: Proposal, ctx: ToolContext) {
+    const chat = chatOf(ctx);
+    if (!chat || p.chatId !== chat) return { ok: false as const, missing: ['a chat with the user (scheduled tasks cannot book or cancel)'] };
+    const fromEarlierRun = p.runId === undefined || p.runId !== ctx.runId;
+    return checkConsent(p.subject, wordsFor(ctx, p), { fromEarlierRun, voice: ctx.voice });
+  }
+
+  /** Stores a proposal, or returns the identical one already waiting in this chat. */
+  function addProposal(ctx: ToolContext, draft: Omit<Proposal, 'id' | 'chatId' | 'runId' | 'touchedRun' | 'createdAt'>) {
+    const chat = chatOf(ctx);
+    const same = pendingFor(chat).find((p) => p.key === draft.key);
+    // A new proposal replaces what was shown before (the user moved on), except what this
+    // run itself proposed or proposed again.
+    for (const p of pendingFor(chat)) {
+      if (p !== same && p.runId !== ctx.runId && p.touchedRun !== ctx.runId) proposals.delete(p.id);
     }
-  },
+    if (same) {
+      same.touchedRun = ctx.runId;
+      same.execute = draft.execute;
+      return { proposal: same, again: true };
+    }
+    const proposal: Proposal = { ...draft, id: randomUUID().slice(0, 8), chatId: chat, runId: ctx.runId, touchedRun: ctx.runId, createdAt: deps.now() };
+    proposals.set(proposal.id, proposal);
+    return { proposal, again: false };
+  }
 
-  async proposeBarberBooking(args, ctx) {
+  function proposalReply(p: Proposal, again: boolean, ctx: ToolContext, extra: Record<string, unknown> = {}) {
+    const consent = consentFor(p, ctx);
+    const base = { success: true, proposalId: p.id, summary: p.summary, ...extra };
+    if (!ctx.chatId) {
+      return { ...base, canExecuteNow: false, note: 'This is a scheduled run, not a chat: it cannot book or cancel. Tell the user what you found; they can ask in chat.' };
+    }
+    if (consent.ok) {
+      return { ...base, canExecuteNow: true, note: `The user already asked for exactly this${again ? ' (it was already waiting — nothing new was held)' : ''}. Call confirmBarberAction now; do not ask again.` };
+    }
+    return {
+      ...base,
+      canExecuteNow: false,
+      missingFromUser: consent.missing,
+      note: `${again ? 'This was already waiting (same proposal). ' : ''}Show the summary and ask the user ONE question covering what is missing (${consent.missing.join('; ')}). A plain yes in their next message executes it.`,
+    };
+  }
+
+  /**
+   * Makes sure we hold the slot: reuses our own live hold, re-checks once after a short
+   * wait if our hold just expired, otherwise checks it's free and holds it.
+   */
+  async function secureSlot(e: KavanuEmployee, s: KavanuService, date: string, time: string): Promise<{ ok: true; reused: boolean } | { ok: false; result: unknown }> {
+    const key = holdKey(e, s, date, time);
+    const heldAt = holds.get(key);
+    if (heldAt !== undefined && deps.now() - heldAt < HOLD_MS) return { ok: true, reused: true };
+
+    let free = await deps.isSlotFree(e, s, date, time);
+    if (!free && heldAt !== undefined) {
+      // Our own hold just ran out; Kavanu may still show it for a moment.
+      await deps.sleep(HOLD_RECHECK_MS);
+      free = await deps.isSlotFree(e, s, date, time);
+    }
+    if (!free) {
+      holds.delete(key);
+      const nearby = await deps.getSlots({ employee: e, service: s, fromDate: date, daysWithSlots: 1 });
+      return { ok: false, result: { success: false, error: `${time} on ${date} is not free for ${s.name} (someone else has it).`, nearestFreeDay: nearby[0] ?? null } };
+    }
+    await deps.holdSlot(e, s, date, time);
+    holds.set(key, deps.now());
+    return { ok: true, reused: false };
+  }
+
+  async function book(e: KavanuEmployee, s: KavanuService, date: string, time: string): Promise<{ appointment: KavanuAppointment; calendar: unknown }> {
+    const appointment = await deps.bookAppointment(e, s, date, time);
+    holds.delete(holdKey(e, s, date, time));
+    let calendar: unknown;
     try {
-      const employee = await resolveEmployee(args.barber as string | undefined);
-      const service = resolveService(employee, args.service as string);
-      const date = args.date as string;
-      const time = args.time as string;
+      const ev = await deps.addToCalendar(appointment, e, s);
+      calendar = { added: true, htmlLink: ev.htmlLink };
+    } catch (err) {
+      calendar = { added: false, error: errText(err) };
+    }
+    return { appointment, calendar };
+  }
 
-      if (!(await isSlotFree(employee, service, date, time))) {
-        const nearby = await getSlots({ employee, service, fromDate: date, daysWithSlots: 1 });
-        return { success: false, error: `${time} on ${date} is no longer free for ${service.name}.`, nearestFreeDay: nearby[0] ?? null };
+  async function runOne(p: Proposal): Promise<ExecResult> {
+    proposals.delete(p.id);
+    try {
+      return await p.execute();
+    } catch (err) {
+      if (err instanceof KavanuLoginRequiredError) return toolError(err) as ExecResult;
+      return { success: false, error: errText(err) };
+    }
+  }
+
+  const implementations: Record<string, Impl> = {
+    async getBarberSlots(args, ctx) {
+      try {
+        const employee = await deps.resolveEmployee(args.barber as string | undefined);
+        const service = deps.resolveService(employee, args.service as string);
+        const days = await deps.getSlots({
+          employee,
+          service,
+          fromDate: args.fromDate as string | undefined,
+          daysWithSlots: (args.daysWithSlots as number | undefined) ?? 3,
+        });
+        const chat = chatOf(ctx);
+        if (chat) {
+          // Keep this run's offers and the previous run's (what the user is answering now).
+          const all = offers.get(chat) ?? [];
+          const prevRun = all.filter((o) => o.runId !== ctx.runId).at(-1)?.runId;
+          const keep = all.filter((o) => o.runId === ctx.runId || o.runId === prevRun);
+          offers.set(chat, [...keep, { runId: ctx.runId, employeeId: employee.id, serviceId: service.id, days }].slice(-10));
+        }
+        const now = deps.now();
+        const held = [...holds.entries()]
+          .filter(([k, at]) => now - at < HOLD_MS && k.startsWith(`${employee.id}|${service.id}|`))
+          .map(([k]) => { const [, , date, time] = k.split('|'); return { date, time }; });
+        return {
+          success: true, barber: employee.name, service: service.name, durationMinutes: service.minutes, days,
+          ...(held.length ? { heldForUser: held, heldNote: 'These slots are held for this user by an earlier proposal, so Kavanu does not list them as free — they are still available to this user.' } : {}),
+        };
+      } catch (err) {
+        return toolError(err);
       }
-      await holdSlot(employee, service, date, time);
+    },
 
-      const summary = `${service.name} (${service.minutes} min) with ${employee.name} on ${date} at ${time}`;
-      const proposalId = addPending({
-        kind: 'book',
-        runId: ctx.runId,
-        createdAt: Date.now(),
-        summary,
-        execute: async () => {
-          const appt = await bookAppointment(employee, service, date, time);
-          let calendar: unknown;
-          try {
-            const ev = await createGCalEvent({
-              summary: `${service.name} – ${employee.name}`,
-              description: `Booked via Kavanu. ${SALON_LOCATION}. Salon phone: ${SALON_PHONE}`,
-              startDate: `${appt.date}T${appt.startTime}:00`,
-              endDate: `${appt.date}T${appt.endTime}:00`,
-              isAllDay: false,
-            });
-            calendar = { added: true, htmlLink: ev.htmlLink };
-          } catch (err) {
-            calendar = { added: false, error: err instanceof Error ? err.message : String(err) };
-          }
-          return { appointment: appt, calendar };
-        },
+    async listBarberAppointments() {
+      try {
+        return { success: true, appointments: await deps.listAppointments() };
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+
+    async proposeBarberBooking(args, ctx) {
+      try {
+        const employee = await deps.resolveEmployee(args.barber as string | undefined);
+        const service = deps.resolveService(employee, args.service as string);
+        const date = args.date as string;
+        const time = args.time as string;
+        const slot = await secureSlot(employee, service, date, time);
+        if (!slot.ok) return slot.result;
+
+        const { proposal, again } = addProposal(ctx, {
+          kind: 'book',
+          key: `book|${holdKey(employee, service, date, time)}`,
+          summary: `Book ${service.name} (${service.minutes} min) with ${employee.name} on ${weekdayName(date)} ${date} at ${time}`,
+          subject: { kind: 'book', newSlot: { date, time } },
+          employeeId: employee.id,
+          serviceId: service.id,
+          execute: async () => ({ success: true, kind: 'book', ...(await book(employee, service, date, time)) }),
+        });
+        return proposalReply(proposal, again, ctx, { held: slot.reused ? 'already held for this user' : 'held for ~7 minutes' });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+
+    async proposeBarberReschedule(args, ctx) {
+      try {
+        const uid = args.appointmentUid as string;
+        const appointments = await deps.listAppointments();
+        const old = appointments.find((a) => a.uid === uid);
+        if (!old) return { success: false, error: `No upcoming appointment with uid ${uid}.` };
+        const employee = await deps.resolveEmployee((args.barber as string | undefined) ?? old.barber);
+        const service = deps.resolveService(employee, (args.service as string | undefined) ?? old.services[0]);
+        const date = args.date as string;
+        const time = args.time as string;
+        if (date === old.date && time === old.startTime) return { success: false, error: 'That is the same time as the current appointment.' };
+        const slot = await secureSlot(employee, service, date, time);
+        if (!slot.ok) return { ...(slot.result as object), oldAppointmentKept: true };
+
+        const { proposal, again } = addProposal(ctx, {
+          kind: 'move',
+          key: `move|${uid}|${holdKey(employee, service, date, time)}`,
+          summary:
+            `Move ${old.services.join(' + ')} with ${old.barber} from ${old.weekday} ${old.date} at ${old.startTime} ` +
+            `to ${weekdayName(date)} ${date} at ${time} (books the new time first, then cancels the old one)`,
+          subject: {
+            kind: 'move',
+            newSlot: { date, time },
+            old: { date: old.date, time: old.startTime },
+            oldIsOnlyAppointment: appointments.length === 1,
+            oldIsOnlyOnItsDate: appointments.filter((a) => a.date === old.date).length === 1,
+          },
+          employeeId: employee.id,
+          serviceId: service.id,
+          execute: async () => {
+            let booked;
+            try {
+              booked = await book(employee, service, date, time);
+            } catch (err) {
+              if (err instanceof KavanuLoginRequiredError) throw err;
+              return { success: false, kind: 'move', error: `Booking ${date} ${time} failed: ${errText(err)}`, oldAppointmentKept: true, oldAppointment: old };
+            }
+            try {
+              await deps.cancelAppointment(uid);
+            } catch (err) {
+              return {
+                success: false, kind: 'move', partial: true, ...booked, notCancelled: old,
+                error: `The new appointment is booked, but cancelling the old one (${old.date} ${old.startTime}) failed: ${errText(err)}. BOTH appointments exist now — tell the user clearly.`,
+              };
+            }
+            return { success: true, kind: 'move', ...booked, cancelled: old, note: 'The old appointment\'s Google Calendar event (if any) was not removed.' };
+          },
+        });
+        return proposalReply(proposal, again, ctx, { held: slot.reused ? 'already held for this user' : 'held for ~7 minutes' });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+
+    async proposeBarberCancellation(args, ctx) {
+      try {
+        const uid = args.appointmentUid as string;
+        const appointments = await deps.listAppointments();
+        const appt = appointments.find((a) => a.uid === uid);
+        if (!appt) return { success: false, error: `No upcoming appointment with uid ${uid}.` };
+
+        const { proposal, again } = addProposal(ctx, {
+          kind: 'cancel',
+          key: `cancel|${uid}`,
+          summary: `Cancel ${appt.services.join(' + ')} with ${appt.barber} on ${appt.weekday} ${appt.date} at ${appt.startTime}`,
+          subject: {
+            kind: 'cancel',
+            old: { date: appt.date, time: appt.startTime },
+            oldIsOnlyAppointment: appointments.length === 1,
+            oldIsOnlyOnItsDate: appointments.filter((a) => a.date === appt.date).length === 1,
+          },
+          execute: async () => {
+            await deps.cancelAppointment(uid);
+            return { success: true, kind: 'cancel', cancelled: appt, note: 'The matching Google Calendar event (if any) was not removed.' };
+          },
+        });
+        return proposalReply(proposal, again, ctx);
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+
+    async confirmBarberAction(args, ctx) {
+      const chat = chatOf(ctx);
+      if (!chat) return { success: false, error: 'Scheduled runs cannot book or cancel. Tell the user; they can ask in chat.' };
+      const id = args.proposalId as string | undefined;
+      const waiting = pendingFor(chat);
+      let chosen: Proposal[];
+      if (id) {
+        const p = proposals.get(id);
+        if (!p || p.chatId !== chat || deps.now() - p.createdAt > PROPOSAL_TTL_MS) {
+          if (p && p.chatId === chat) proposals.delete(id);
+          return { success: false, error: 'Unknown or expired proposal. Propose it again (the slot hold is reused).' };
+        }
+        chosen = [p];
+      } else {
+        chosen = waiting;
+      }
+      if (!chosen.length) return { success: false, error: 'Nothing is waiting for confirmation in this chat. Propose it again.' };
+
+      const refused: { proposalId: string; summary: string; missingFromUser: string[] }[] = [];
+      const approved = chosen.filter((p) => {
+        const c = consentFor(p, ctx);
+        if (!c.ok) refused.push({ proposalId: p.id, summary: p.summary, missingFromUser: c.missing });
+        return c.ok;
       });
-      return { success: true, proposalId, summary, note: 'Slot is held for ~7 minutes. Ask the user to confirm before calling confirmBarberAction.' };
-    } catch (err) {
-      return toolError(err);
-    }
-  },
+      if (!approved.length) {
+        return {
+          success: false,
+          error: 'Not executed: the user has not confirmed this in their own words. Show them the summary and ask ONE question; a plain yes in their next message executes it.',
+          notConfirmed: refused,
+        };
+      }
 
-  async proposeBarberCancellation(args, ctx) {
-    try {
-      const uid = args.appointmentUid as string;
-      const appt = (await listAppointments()).find((a) => a.uid === uid);
-      if (!appt) return { success: false, error: `No upcoming appointment with uid ${uid}.` };
+      // Bookings (and moves, which book first) before cancellations; if any booking fails,
+      // cancellations in the same batch are skipped so the user keeps their appointment.
+      const order = { book: 0, move: 1, cancel: 2 } as const;
+      approved.sort((a, b) => order[a.kind] - order[b.kind]);
+      const results: ExecResult[] = [];
+      let bookingFailed = false;
+      for (const p of approved) {
+        if (p.kind === 'cancel' && bookingFailed) {
+          results.push({ success: false, proposalId: p.id, summary: p.summary, skipped: true, error: 'Not cancelled because the booking in the same request failed — the old appointment is kept.' });
+          continue;
+        }
+        const r = { proposalId: p.id, summary: p.summary, ...(await runOne(p)) };
+        if (!r.success && p.kind !== 'cancel') bookingFailed = true;
+        results.push(r);
+        if ((r as { needsLogin?: boolean }).needsLogin) break;
+      }
+      const ok = results.every((r) => r.success);
+      if (results.length === 1 && !refused.length) return results[0];
+      return { success: ok, results, ...(refused.length ? { notConfirmed: refused } : {}) };
+    },
 
-      const summary = `Cancel ${appt.services.join(' + ')} with ${appt.barber} on ${appt.date} at ${appt.startTime}`;
-      const proposalId = addPending({
-        kind: 'cancel',
-        runId: ctx.runId,
-        createdAt: Date.now(),
-        summary,
-        execute: async () => {
-          await cancelAppointment(uid);
-          return { cancelled: appt, note: 'The matching Google Calendar event (if any) was not removed.' };
-        },
-      });
-      return { success: true, proposalId, summary };
-    } catch (err) {
-      return toolError(err);
-    }
-  },
+    async requestKavanuLoginCode(args) {
+      const { phone } = await requestLoginCode({ fullName: args.fullName as string | undefined, phone: args.phone as string | undefined });
+      return { success: true, sentTo: phone, note: 'Ask the user to reply with the code from the SMS.' };
+    },
 
-  async confirmBarberAction(args, ctx) {
-    // Chat history only carries the model's reply text, so on the user's "yes" the next
-    // run may not know the id — fall back to the newest proposal from an earlier run.
-    let id = args.proposalId as string | undefined;
-    if (!id) {
-      const earlier = [...pendingActions.entries()].filter(([, a]) => a.runId === undefined || a.runId !== ctx.runId);
-      id = earlier.sort((a, b) => b[1].createdAt - a[1].createdAt)[0]?.[0];
-    }
-    if (!id) return { success: false, error: 'Nothing is waiting for confirmation. Propose it again.' };
-    const action = pendingActions.get(id);
-    if (!action || Date.now() - action.createdAt > PROPOSAL_TTL_MS) {
-      pendingActions.delete(id);
-      return { success: false, error: 'Unknown or expired proposal. Propose it again.' };
-    }
-    if (action.runId !== undefined && action.runId === ctx.runId) {
-      return { success: false, error: 'The user has not confirmed yet. Show them the summary and wait for their reply.' };
-    }
-    pendingActions.delete(id);
-    try {
-      return { success: true, kind: action.kind, summary: action.summary, ...(await action.execute() as object) };
-    } catch (err) {
-      if (err instanceof KavanuLoginRequiredError) return toolError(err);
-      return { success: false, error: err instanceof Error ? err.message : String(err) };
-    }
-  },
+    async submitKavanuLoginCode(args) {
+      await submitLoginCode(String(args.code));
+      return { success: true, note: 'Logged in to Kavanu. Retry what the user originally asked for.' };
+    },
+  };
 
-  async requestKavanuLoginCode(args) {
-    const { phone } = await requestLoginCode({ fullName: args.fullName as string | undefined, phone: args.phone as string | undefined });
-    return { success: true, sentTo: phone, note: 'Ask the user to reply with the code from the SMS.' };
-  },
+  /** Context block for a chat run: what is waiting for the user's yes. */
+  function contextForChat(chatId: string | undefined): string {
+    if (!chatId) return '';
+    const waiting = pendingFor(chatId);
+    if (!waiting.length) return '';
+    return [
+      'Barbershop proposals waiting for the user\'s confirmation (shown in your last reply):',
+      ...waiting.map((p) => `- [${p.id}] ${p.summary}`),
+      'If the user now says yes / confirm / כן / да, call confirmBarberAction with no arguments — it executes all of these. Do not propose them again. If the user changes the request, propose the new version instead.',
+    ].join('\n');
+  }
 
-  async submitKavanuLoginCode(args) {
-    await submitLoginCode(String(args.code));
-    return { success: true, note: 'Logged in to Kavanu. Retry what the user originally asked for.' };
-  },
-};
+  return { definitions: [...definitions, ...kavanuLoginToolDefinitions], implementations, contextForChat };
+}
+
+const kavanuTools = createKavanuTools();
+export const kavanuToolDefinitions = kavanuTools.definitions;
+export const kavanuToolImplementations = kavanuTools.implementations;
+export const barberContextForChat = kavanuTools.contextForChat;

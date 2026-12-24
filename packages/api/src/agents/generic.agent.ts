@@ -1,4 +1,6 @@
 import { browserContextForChat } from './browser.tools.js';
+import { barberContextForChat } from './kavanu.tools.js';
+import { ownWords } from './barber.consent.js';
 import type { Content, Part } from '@google/genai';
 import { getGeminiClient, GEMINI_MODEL } from '../services/gemini.service.js';
 import { toolDefinitions, executeTool } from './tool-registry.js';
@@ -106,7 +108,7 @@ Rules:
 - If the user asks you to remember something or behave a certain way going forward ("always do X from now on", "stop doing Y"), that's a standing instruction, not a one-off request: use saveKnowledge with name "${LEARNED_INSTRUCTIONS_KNOWLEDGE_NAME}" to persist it. First call getKnowledge on that name to see what's already there (it may not exist yet) and APPEND the new rule to the existing content — never overwrite what's already saved there unless the user is explicitly asking to remove/replace a prior rule.
 - For anything that needs browsing a website (open a site, log in, fill a form, check something on a page), call startBrowserTask with a complete task description, then tell the user it started — the browser agent reports back by itself.
 - Browser agent follow-ups: the browser agent's reports reach the user directly, not through you, so a message may continue one of its tasks even when your history doesn't show it ("300 is too much", "go ahead", "here are my details", "add one more"). A context block lists recent browser tasks with their last report — when the message relates to one of them, call continueBrowserTask with that id and the full follow-up (it keeps the same session, tabs and cart) instead of startBrowserTask or answering from general knowledge. The browser agent already has the user's personal details for orders and forms (name, address, phone, email) — never ask for them, and never save personal details to the knowledge base or system_prompt; to change them the user sends /profile <details> to the bot.
-- Barbershop (Kavanu) bookings and cancellations are two-step: call proposeBarberBooking / proposeBarberCancellation, show the user the summary and ask them to confirm, and only call confirmBarberAction after they reply yes in a new message. Never choose a date/time for the user — offer the free slots and let them pick.
+- Barbershop (Kavanu): to book use proposeBarberBooking, to move an appointment use proposeBarberReschedule (one operation: books the new slot, then cancels the old one), to cancel use proposeBarberCancellation. When a propose tool returns canExecuteNow: true, the user's own message already asked for exactly that — call confirmBarberAction at once and report the result; do not ask again. Otherwise ask ONE question covering everything still open (the requested time isn't free → offer the nearest free times; which appointment; a vague date). When the user answers yes / confirm / כן / да to proposals you showed, call confirmBarberAction with no arguments — never propose them again first. Never choose a date/time for the user — offer the free slots and let them pick.
 - scheduleWhatsAppMessage only ever targets a contact that was shared via a WhatsApp contact card earlier in the same conversation — never guess, invent, or reuse a phone number/JID from anywhere else (e.g. from a WhatsApp group's message history). If the message text was given in quotes, send it verbatim — do not paraphrase or rewrite it unless explicitly asked to fix grammar or add something.
 
 ${getCurrentDateInfo()}
@@ -140,6 +142,11 @@ export async function runGenericAgent(opts: {
   image?: { data: string; mediaType: string };
   audio?: { data: string; mediaType: string };
   chatId?: string;
+  /**
+   * What the user actually typed, when `prompt` is a default instruction (photo without a
+   * caption, voice message) — '' then. Defaults to `prompt`.
+   */
+  userText?: string;
   /** A dashboard retry: the failed run this one re-runs. */
   retryOf?: number;
   /** Called with the new run's id as soon as it exists (the retry endpoint answers with it). */
@@ -170,17 +177,30 @@ export async function runGenericAgent(opts: {
   // Chat runs in the owner's chat see the recent browser tasks, so follow-ups can reach them.
   const browserContext = await browserContextForChat(opts.chatId);
   if (browserContext) initialParts.push({ text: browserContext });
+  const barberContext = barberContextForChat(opts.chatId);
+  if (barberContext) initialParts.push({ text: barberContext });
   initialParts.push({ text: prompt });
 
   const contents: Content[] = [];
+  // The user's own words (this message + their earlier turns in the window) — the only
+  // text the barber tools accept as consent. Never tool output, quotes or context blocks.
+  const earlierUserTexts: string[] = [];
   if (opts.chatId) {
     const since = Date.now() - CHAT_HISTORY_WINDOW_MS;
     const history = getRecentChatTurns(opts.chatId, since, MAX_HISTORY_TURNS);
     for (const turn of history) {
       contents.push({ role: turn.role, parts: [{ text: turn.content }] });
+      if (turn.role === 'user') earlierUserTexts.push(ownWords(turn.content));
     }
   }
   contents.push({ role: 'user', parts: initialParts });
+  const toolContext = {
+    runId,
+    chatId: opts.chatId,
+    userText: opts.chatId ? ownWords(opts.userText ?? opts.prompt) : '',
+    earlierUserTexts: opts.chatId ? earlierUserTexts.filter(Boolean) : [],
+    voice: !!opts.audio,
+  };
 
   let resultText: string | null = null;
 
@@ -217,7 +237,7 @@ export async function runGenericAgent(opts: {
       for (const call of functionCalls) {
         const args = (call.args || {}) as Record<string, unknown>;
         console.log(`[agent] Tool call: ${call.name}(${JSON.stringify(args).substring(0, 100)})`);
-        const result = await executeTool(call.name!, args, { runId, chatId: opts.chatId });
+        const result = await executeTool(call.name!, args, toolContext);
         steps.push({ type: 'tool_call', name: call.name!, args, result });
         responseParts.push({
           functionResponse: { name: call.name!, id: call.id, response: { result } },
