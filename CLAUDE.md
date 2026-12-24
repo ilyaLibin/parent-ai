@@ -378,6 +378,7 @@ MAC_MINI_HOST=user@your-server ./deploy.sh api
 
 - `markOnlineOnConnect: false` is set in connection.ts — Baileys does NOT show you as online, phone notifications are preserved
 - Auth state is stored in `./auth_state/` — delete to re-link via QR code
+- **Cloudflare account**: chia.so, the Mac Mini's `brain` tunnel and the Access team `coldbrain` are all in account `00a5a15d047bae8706574b5f7b6f830d` (https://dash.cloudflare.com/00a5a15d047bae8706574b5f7b6f830d), created with the owner's **iCloud** email, not the Gmail one. The Gmail Cloudflare login is a different user (bearwith.app) and sees "Page not found" there. The account ID is also in `~/.cloudflared/cert.pem` on the Mac Mini. Domain registrar: Namecheap
 - "Bad MAC" errors mean stale auth state — fix by deleting `auth_state/` and re-scanning
 - Database is not affected by auth resets
 - SQLite WAL mode allows concurrent reads (api) + writes (listener) safely
