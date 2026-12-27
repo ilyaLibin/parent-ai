@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Generate, check and export the Hebrew voiceover with Gemini TTS.
+
+Usage: make.py [ids...] [--voice NAME] [--out DIR] [--tries N]
+The API key is read from $GEMINI_KEY_FILE (default .sandbox/gemini.key); it is never printed.
+Raw WAVs, attempts and check reports go to .sandbox/voiceover/ (gitignored).
+"""
+import argparse, base64, concurrent.futures as cf, difflib, json, os, re, subprocess, sys, time, urllib.request, wave
+
+sys.path.insert(0, os.path.dirname(__file__))
+from script import SCRIPT, with_nikud
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+WORK = os.path.join(ROOT, ".sandbox", "voiceover")
+TTS_MODEL = "gemini-3.8-flash-tts"
+CHECK_MODEL = "gemini-3.8-flash"
+API = "https://generativelanguage.googleapis.com/v1beta/models/"
+KEY = open(os.environ.get("GEMINI_KEY_FILE", os.path.join(ROOT, ".sandbox", "gemini.key"))).read().strip()
+
+DIRECTION = ("# AUDIO PROFILE: Storyteller for kids\n"
+             "## THE SCENE\nA cozy room. A warm, lively, smiling storyteller tells curious 8-year-olds "
+             "an amazing science story in natural Israeli Hebrew.\n"
+             "### DIRECTOR'S NOTES\nStyle: warm, smiling, curious, full of wonder, not a news reader.\n"
+             "Pace: medium-slow, short pauses between sentences.\n"
+             "Pronunciation: follow the nikud exactly.\n"
+             "#### TRANSCRIPT\n")
+
+
+def post(model, body, timeout=180):
+    req = urllib.request.Request(API + model + ":generateContent", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", "x-goog-api-key": KEY})
+    for attempt in range(6):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            msg = e.read().decode(errors="replace")[:300]
+            if e.code in (429, 500, 503) and attempt < 5:
+                time.sleep(10 * (attempt + 1)); continue
+            raise RuntimeError(f"{model} HTTP {e.code}: {msg}")
+        except (urllib.error.URLError, TimeoutError) as e:
+            if attempt < 5:
+                time.sleep(5); continue
+            raise
+
+
+# Fallback for short texts, where the notes format sometimes gets read out loud.
+DIRECTION_TAGS = "[warm, lively, smiling storyteller for kids; medium-slow pace] "
+PROMPT_STYLE = os.environ.get("VO_PROMPT", "notes")
+
+
+def tts(text, voice, path):
+    prefix = DIRECTION_TAGS if PROMPT_STYLE == "tags" else DIRECTION
+    body = {"contents": [{"parts": [{"text": prefix + with_nikud(text)}]}],
+            "generationConfig": {"responseModalities": ["AUDIO"],
+                                 "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}}
+    res = post(TTS_MODEL, body)
+    part = res["candidates"][0]["content"]["parts"][0]["inlineData"]
+    rate = int(re.search(r"rate=(\d+)", part.get("mimeType", "")).group(1)) if "rate=" in part.get("mimeType", "") else 24000
+    pcm = base64.b64decode(part["data"])
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate); w.writeframes(pcm)
+    return len(pcm) / 2 / rate
+
+
+CHECK_PROMPT = """This audio is a Hebrew voiceover for children. The intended text is:
+<<<{text}>>>
+Expected pronunciations: מגמה=MAG-ma, לבה=LA-va, טוף=tuf, גיר=gir, דולומיט=dolo-MIT, קירטון=kir-TON, העתק=he'e-TEK, עוספיה=us-FI-ya, דלית אל־כרמל=DAL-yat el-KAR-mel, זכרון יעקב=zikh-RON ya'a-KOV, בזלת=ba-ZE-let, ממ״ד=ma-MAD, תא=ta, מתחתן=mi-takh-TAN.
+Listen carefully and answer in JSON:
+- transcript: a verbatim Hebrew transcription of exactly what is spoken (without nikud).
+- issues: a list of real problems only: words mispronounced (wrong vowels/stress that a Hebrew-speaking child would notice), words missing, added or repeated, the ending cut off, any English or stage directions/notes read aloud, strong foreign accent, long silences or glitches. Each issue: {{"type": "mispronounced|missing|extra|cutoff|direction_read|accent|glitch", "word": "...", "detail": "..."}}. Empty list if none.
+- ok: true if a native Israeli listener would accept it as is.
+"""
+CHECK_SCHEMA = {"type": "object", "properties": {
+    "transcript": {"type": "string"},
+    "issues": {"type": "array", "items": {"type": "object", "properties": {
+        "type": {"type": "string"}, "word": {"type": "string"}, "detail": {"type": "string"}}, "required": ["type", "detail"]}},
+    "ok": {"type": "boolean"}}, "required": ["transcript", "issues", "ok"]}
+
+
+def norm_words(s):
+    s = s.replace("\u05BE", " ").replace("-", " ")
+    s = re.sub("[\u0591-\u05C7]", "", s).replace("\u05F4", "").replace('"', "")
+    return re.sub("[^\u05D0-\u05EA ]", " ", s).split()
+
+
+def check(text, wav):
+    data = base64.b64encode(open(wav, "rb").read()).decode()
+    body = {"contents": [{"parts": [{"inlineData": {"mimeType": "audio/wav", "data": data}},
+                                    {"text": CHECK_PROMPT.format(text=text)}]}],
+            "generationConfig": {"responseMimeType": "application/json", "responseSchema": CHECK_SCHEMA, "temperature": 0}}
+    res = post(CHECK_MODEL, body)
+    out = json.loads(res["candidates"][0]["content"]["parts"][0]["text"])
+    want, got = norm_words(text), norm_words(out["transcript"])
+    sm = difflib.SequenceMatcher(a=want, b=got, autojunk=False)
+    diff = [f"{op}: {' '.join(want[a1:a2])} -> {' '.join(got[b1:b2])}" for op, a1, a2, b1, b2 in sm.get_opcodes() if op != "equal"]
+    out["word_ratio"] = round(sm.ratio(), 3)
+    out["word_diff"] = diff
+    # Missing last two words = cut-off; very low ratio = wrong/garbled reading.
+    if re.search(r"[A-Za-z]{3,}", out["transcript"]):
+        out["issues"].append({"type": "direction_read", "word": "", "detail": "English speech in transcript"})
+    tail_ok = got[-2:] == want[-2:] if len(got) >= 2 else False
+    severe = [i for i in out["issues"] if i.get("type") in ("cutoff", "direction_read", "missing", "extra", "glitch")]
+    out["pass"] = bool(out["ok"] and not severe and out["word_ratio"] >= 0.9 and tail_ok) or \
+        bool(out["word_ratio"] >= 0.97 and tail_ok and not severe and not out["issues"])
+    out["score"] = len(severe) * 3 + len(out["issues"]) + (0 if tail_ok else 5) + (1 - out["word_ratio"]) * 20
+    return out
+
+
+def ff(*args):
+    return subprocess.run(["ffmpeg", "-hide_banner", "-nostats", *args], capture_output=True, text=True, check=True).stderr
+
+
+def speech_bounds(wav, total):
+    log = ff("-i", wav, "-af", "silencedetect=noise=-45dB:d=0.05", "-f", "null", "-")
+    starts = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", log)]
+    ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", log)]
+    first = ends[0] if starts and starts[0] < 0.01 and ends else 0.0
+    last = starts[-1] if starts and (len(ends) < len(starts)) else total
+    return first, last
+
+
+def export(wav, mp3):
+    with wave.open(wav) as w:
+        total = w.getnframes() / w.getframerate()
+    a, b = speech_bounds(wav, total)
+    trim = f"atrim={max(0, a - 0.02):.3f}:{min(total, b + 0.05):.3f},asetpts=PTS-STARTPTS"
+    meas = ff("-i", wav, "-af", f"{trim},loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-")
+    m = json.loads(meas[meas.rindex("{"):meas.rindex("}") + 1])
+    ln = (f"loudnorm=I=-16:TP=-1.5:LRA=11:measured_I={m['input_i']}:measured_TP={m['input_tp']}:"
+          f"measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true")
+    af = f"{trim},aresample=44100,{ln},aresample=44100,adelay=150:all=1,apad=pad_dur=0.40"
+    ff("-y", "-i", wav, "-af", af, "-ac", "1", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "96k", mp3)
+
+
+def one(cid, voice, outdir, tries):
+    os.makedirs(os.path.join(WORK, voice), exist_ok=True)
+    attempts = []
+    for t in range(1, tries + 1):
+        wav = os.path.join(WORK, voice, f"{cid}-try{t}.wav")
+        try:
+            dur = tts(SCRIPT[cid], voice, wav)
+            rep = check(SCRIPT[cid], wav)
+        except Exception as e:
+            print(f"{cid} try{t}: error {e}", flush=True); continue
+        rep.update(try_=t, wav=wav, raw_duration=round(dur, 2))
+        expected = len(SCRIPT[cid]) / 9.5  # ~9.5 chars/s at this pace
+        if not 0.6 * expected < dur < 1.8 * expected:
+            rep["issues"].append({"type": "glitch", "word": "", "detail": f"duration {dur:.1f}s vs ~{expected:.0f}s expected"})
+            rep["pass"] = False; rep["score"] += 10
+        attempts.append(rep)
+        print(f"{cid} try{t}: pass={rep['pass']} ratio={rep['word_ratio']} issues={len(rep['issues'])} {rep['word_diff'][:3]}", flush=True)
+        if rep["pass"]:
+            break
+    if not attempts:
+        raise RuntimeError(f"{cid}: no audio")
+    best = min(attempts, key=lambda r: r["score"])
+    mp3 = os.path.join(outdir, f"{cid}.mp3") if outdir.endswith("voiceover") else os.path.join(outdir, f"{cid}-{voice}.mp3")
+    export(best["wav"], mp3)
+    json.dump({"chosen": best, "attempts": attempts}, open(os.path.join(WORK, voice, f"{cid}-report.json"), "w"), ensure_ascii=False, indent=1)
+    return cid, best
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("ids", nargs="*")
+    ap.add_argument("--voice", default="Sulafat")
+    ap.add_argument("--out", default=os.path.join(ROOT, "voiceover"))
+    ap.add_argument("--tries", type=int, default=4)
+    ap.add_argument("--jobs", type=int, default=4)
+    a = ap.parse_args()
+    os.makedirs(a.out, exist_ok=True)
+    ids = a.ids or list(SCRIPT)
+    with cf.ThreadPoolExecutor(a.jobs) as ex:
+        for cid, best in ex.map(lambda c: one(c, a.voice, a.out, a.tries), ids):
+            print(f"DONE {cid}: try{best['try_']} pass={best['pass']} issues={best['issues']} diff={best['word_diff']}", flush=True)
