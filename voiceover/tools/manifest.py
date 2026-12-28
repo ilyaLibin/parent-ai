@@ -88,30 +88,35 @@ def dur_of(mp3):
     return float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", mp3]))
 
 
-# Usage: manifest.py [ids...] — recompute only these chapters (default: all) and keep the other entries as they are.
-path = os.path.join(make.ROOT, "voiceover", "manifest.json")
-old = json.load(open(path)) if os.path.exists(path) else {}
-ids = [a for a in sys.argv[1:] if not a.startswith("--")] or list(SCRIPT)
-chapters = dict(old.get("chapters", {}))
-def chapter(cid):
-    text = SCRIPT[cid]
-    mp3 = os.path.join(make.ROOT, "voiceover", f"{cid}.mp3")
-    d, ss = dur_of(mp3), sentences(text)
-    return cid, {"file": f"{cid}.mp3", "duration": round(d, 2), "text": text,
-                 "sentences": [{"start": t, "text": s} for t, s in zip(starts(mp3, ss, d), ss)]}
+def main():
+    # Usage: manifest.py [ids...] — recompute only these chapters (default: all) and keep the other entries as they are.
+    path = os.path.join(make.ROOT, "voiceover", "manifest.json")
+    old = json.load(open(path)) if os.path.exists(path) else {}
+    ids = [a for a in sys.argv[1:] if not a.startswith("--")] or list(SCRIPT)
+    chapters = dict(old.get("chapters", {}))
+    def chapter(cid):
+        text = SCRIPT[cid]
+        mp3 = os.path.join(make.ROOT, "voiceover", f"{cid}.mp3")
+        d, ss = dur_of(mp3), sentences(text)
+        return cid, {"file": f"{cid}.mp3", "duration": round(d, 2), "text": text,
+                     "sentences": [{"start": t, "text": s} for t, s in zip(starts(mp3, ss, d), ss)]}
 
 
-import concurrent.futures as cf
-with cf.ThreadPoolExecutor(6) as ex:
-    chapters.update(dict(ex.map(chapter, ids)))
-chapters = {k: chapters[k] for k in SCRIPT if k in chapters}
-samples = old.get("samples") or {
-    f"c1-{v}": {"file": f"samples/c1-{v}.mp3", "voice": v, "duration": round(dur_of(os.path.join(make.ROOT, "voiceover", "samples", f"c1-{v}.mp3")), 2)}
-    for v in ("Puck", "Laomedeia")}
-man = {"model": make.TTS_MODEL, "voice": VOICE, "format": "mp3, mono, 44.1 kHz, 96 kbps, ~-16 LUFS",
-       "sentence_starts": "seconds, estimated: local whisper word times snapped to pauses from ffmpeg silencedetect (about ±0.3 s)", "chapters": chapters, "samples": samples}
-json.dump(man, open(path, "w"), ensure_ascii=False, indent=2)
-if UNVERIFIED:
-    print("UNVERIFIED (no candidate began with the first word):", UNVERIFIED)
-for cid in ids:
-    print(cid, chapters[cid]["duration"], [(x["start"], x["text"][:18]) for x in chapters[cid]["sentences"]])
+    import concurrent.futures as cf
+    with cf.ThreadPoolExecutor(6) as ex:
+        chapters.update(dict(ex.map(chapter, ids)))
+    chapters = {k: chapters[k] for k in SCRIPT if k in chapters}
+    samples = old.get("samples") or {
+        f"c1-{v}": {"file": f"samples/c1-{v}.mp3", "voice": v, "duration": round(dur_of(os.path.join(make.ROOT, "voiceover", "samples", f"c1-{v}.mp3")), 2)}
+        for v in ("Puck", "Laomedeia")}
+    man = {"model": make.TTS_MODEL, "voice": VOICE, "format": "mp3, mono, 44.1 kHz, 96 kbps, ~-16 LUFS",
+           "sentence_starts": old.get("sentence_starts", "seconds"), "chapters": chapters, "samples": samples}
+    json.dump(man, open(path, "w"), ensure_ascii=False, indent=2)
+    if UNVERIFIED:
+        print("UNVERIFIED (no candidate began with the first word):", UNVERIFIED)
+    for cid in ids:
+        print(cid, chapters[cid]["duration"], [(x["start"], x["text"][:18]) for x in chapters[cid]["sentences"]])
+
+
+if __name__ == "__main__":
+    main()

@@ -7,9 +7,9 @@ sys.path.insert(0, os.path.dirname(__file__))
 import make
 
 
-def heard(mp3, t):
+def heard(mp3, t, length=1.6):
     f = tempfile.mktemp(suffix=".wav", dir=make.WORK)
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{t:.2f}", "-t", "1.6", "-i", mp3, "-ac", "1", "-ar", "16000", f], check=True)
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{t:.2f}", "-t", f"{length:.2f}", "-i", mp3, "-ac", "1", "-ar", "16000", f], check=True)
     body = {"contents": [{"parts": [{"inlineData": {"mimeType": "audio/wav", "data": base64.b64encode(open(f, "rb").read()).decode()}},
                                     {"text": "Transcribe this short Hebrew audio clip verbatim (it may start or end mid-word). Output only the Hebrew words."}]}],
             "generationConfig": {"temperature": 0}}

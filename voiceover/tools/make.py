@@ -15,6 +15,29 @@ WORK = os.path.join(ROOT, ".sandbox", "voiceover")
 TTS_MODEL = "gemini-3.8-flash-tts"
 CHECK_MODEL = "gemini-3.8-flash"
 API = "https://generativelanguage.googleapis.com/v1beta/models/"
+# VO_SET=<module in tools/> switches to another script set (own output folder and work folder).
+SET = os.environ.get("VO_SET")
+OUT_DIR = os.path.join(ROOT, "voiceover")
+SET_MOD = None
+if SET:
+    import importlib
+    SET_MOD = importlib.import_module(SET)
+    SCRIPT, with_nikud, pron_hints = SET_MOD.SCRIPT, SET_MOD.tts_text, SET_MOD.pron_hints
+    WORK = os.path.join(WORK, SET)
+    OUT_DIR = os.path.join(ROOT, SET_MOD.OUT_DIR)
+
+
+def plain_len(text):
+    """Length of the script text without nikud and sentence separators (for pace)."""
+    return len(re.sub("[\u0591-\u05C7]", "", text.replace(" | ", " ")))
+
+
+def expected_seconds(cid):
+    if SET_MOD and hasattr(SET_MOD, "expected_seconds"):
+        return SET_MOD.expected_seconds(cid)
+    return plain_len(SCRIPT[cid]) / 9.5  # ~9.5 chars/s at this pace
+
+
 KEY = open(os.environ.get("GEMINI_KEY_FILE", os.path.join(ROOT, ".sandbox", "gemini.key"))).read().strip()
 
 DIRECTION = ("# AUDIO PROFILE: Storyteller for kids\n"
@@ -141,11 +164,13 @@ def norm_words(s):
 def check(text, wav):
     data = base64.b64encode(open(wav, "rb").read()).decode()
     body = {"contents": [{"parts": [{"inlineData": {"mimeType": "audio/wav", "data": data}},
-                                    {"text": CHECK_PROMPT.format(text=text, extra=("For this clip also: " + pron_hints(text)) if pron_hints(text) else "")}]}],
+                                    {"text": CHECK_PROMPT.format(text=text.replace(" | ", " "), extra=("For this clip also: " + pron_hints(text)) if pron_hints(text) else "")}]}],
             "generationConfig": {"responseMimeType": "application/json", "responseSchema": CHECK_SCHEMA, "temperature": 0}}
     res = post(CHECK_MODEL, body)
     out = json.loads(res["candidates"][0]["content"]["parts"][0]["text"])
     want, got = norm_words(text), norm_words(out["transcript"])
+    k = lambda ws: [w.replace("\u05D5", "").replace("\u05D9", "") for w in ws]  # full/defective spelling
+    want, got = k(want), k(got)
     sm = difflib.SequenceMatcher(a=want, b=got, autojunk=False)
     diff = [f"{op}: {' '.join(want[a1:a2])} -> {' '.join(got[b1:b2])}" for op, a1, a2, b1, b2 in sm.get_opcodes() if op != "equal"]
     out["word_ratio"] = round(sm.ratio(), 3)
@@ -188,6 +213,68 @@ def export(wav, mp3):
     ff("-y", "-i", wav, "-af", af, "-ac", "1", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "96k", mp3)
 
 
+def frames_db(path, sr=16000, hop=0.01):
+    """Level per `hop` s in dBFS (decoded with ffmpeg to mono `sr`)."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"],
+                         capture_output=True, check=True).stdout
+    x = struct.unpack(f"<{len(raw) // 2}h", raw)
+    n = int(sr * hop)
+    return [10 * math.log10(max(1e-12, sum(v * v for v in x[i:i + n]) / n) / 32768 ** 2) for i in range(0, len(x) - n + 1, n)]
+
+
+def word_segments(path, n_words, floor=-48, min_gap=0.25, hop=0.01):
+    """Split a word-list recording into exactly `n_words` sound segments (start, end in s), cutting at the n-1 longest
+    silences. Returns (segments, None) or (None, reason) when the split is not clean."""
+    lv = frames_db(path, hop=hop)
+    loud = [l > floor for l in lv]
+    runs, i = [], 0  # silent runs strictly inside the speech
+    first = loud.index(True) if True in loud else None
+    if first is None:
+        return None, "no sound"
+    last = len(loud) - 1 - loud[::-1].index(True)
+    i = first
+    while i <= last:
+        if not loud[i]:
+            j = i
+            while j <= last and not loud[j]:
+                j += 1
+            runs.append((i, j))
+            i = j
+        else:
+            i += 1
+    runs.sort(key=lambda r: r[1] - r[0], reverse=True)
+    cut = sorted(runs[:n_words - 1])
+    if len(cut) < n_words - 1:
+        return None, f"only {len(cut) + 1} sound parts for {n_words} words"
+    shortest = min((b - a for a, b in cut), default=999) * hop
+    nxt = (runs[n_words - 1][1] - runs[n_words - 1][0]) * hop if len(runs) >= n_words else 0
+    if shortest < min_gap:
+        return None, f"words run together (gap {shortest:.2f}s)"
+    if nxt >= min_gap and nxt > 0.6 * shortest:
+        return None, f"an extra pause inside a word or between extra sounds ({nxt:.2f}s vs {shortest:.2f}s)"
+    edges = [first] + [x for a, b in cut for x in (a, b)] + [last + 1]
+    return [(edges[2 * k] * hop, edges[2 * k + 1] * hop) for k in range(n_words)], None
+
+
+def respace(wav, out, n_words, gap=0.7, pre=0.04, post=0.06):
+    """Rebuild a word list with exactly `gap` s from the end of one word's sound to the start of the next."""
+    segs, why = word_segments(wav, n_words)
+    if not segs:
+        return why
+    with wave.open(wav) as w:
+        rate = w.getframerate(); pcm = w.readframes(w.getnframes())
+    total = len(pcm) // 2 / rate
+    parts = []
+    for k, (a, b) in enumerate(segs):
+        a0, b0 = max(0.0, a - pre), min(total, b + post)
+        parts.append(pcm[int(a0 * rate) * 2:int(b0 * rate) * 2])
+        if k < len(segs) - 1:
+            parts.append(b"\0\0" * int((gap - pre - post) * rate))
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate); w.writeframes(b"".join(parts))
+    return None
+
+
 def start_blip(wav):
     """A short sound (breath/click < 0.2 s) followed by >= 0.2 s of silence before the first word."""
     log = ff("-i", wav, "-af", "silencedetect=noise=-45dB:d=0.05", "-f", "null", "-")
@@ -213,12 +300,21 @@ def one(cid, voice, outdir, tries):
             style = "tags"
         try:
             dur = tts(SCRIPT[cid], voice, wav, style)
+            if SET_MOD and cid in getattr(SET_MOD, "WORDS", []):
+                raw_wav = wav.replace(".wav", "-raw.wav")
+                os.replace(wav, raw_wav)
+                why = respace(raw_wav, wav, len(SET_MOD.word_list(cid)))
+                if why:
+                    print(f"{cid} try{t}: word split failed: {why}", flush=True)
+                    continue
+                with wave.open(wav) as w:
+                    dur = w.getnframes() / w.getframerate()
             rep = check(SCRIPT[cid], wav)
         except Exception as e:
             print(f"{cid} try{t}: error {e}", flush=True); continue
         rep.update(try_=t, wav=wav, raw_duration=round(dur, 2), style=style or PROMPT_STYLE)
         # Optional pace limit (VO_MAX_CPS, characters of script per second of raw audio).
-        cps = len(SCRIPT[cid]) / dur
+        cps = plain_len(SCRIPT[cid]) / dur
         rep["cps"] = round(cps, 2)
         if MAX_CPS and cps > MAX_CPS:
             rep["issues"].append({"type": "pace", "word": "", "detail": f"too fast: {cps:.1f} chars/s (limit {MAX_CPS})"})
@@ -226,7 +322,7 @@ def one(cid, voice, outdir, tries):
         if MIN_CPS and cps < MIN_CPS:
             rep["issues"].append({"type": "pace", "word": "", "detail": f"too slow: {cps:.1f} chars/s (limit {MIN_CPS})"})
             rep["pass"] = False; rep["score"] += 2 + 3 * (MIN_CPS - cps)
-        expected = len(SCRIPT[cid]) / 9.5  # ~9.5 chars/s at this pace
+        expected = expected_seconds(cid)
         if not 0.6 * expected < dur < 1.8 * expected:
             rep["issues"].append({"type": "glitch", "word": "", "detail": f"duration {dur:.1f}s vs ~{expected:.0f}s expected"})
             rep["pass"] = False; rep["score"] += 10
@@ -245,7 +341,7 @@ def one(cid, voice, outdir, tries):
     if not attempts:
         raise RuntimeError(f"{cid}: no audio")
     best = min(attempts, key=lambda r: r["score"])
-    mp3 = os.path.join(outdir, f"{cid}.mp3") if outdir.endswith("voiceover") else os.path.join(outdir, f"{cid}-{voice}.mp3")
+    mp3 = os.path.join(outdir, f"{cid}-{voice}.mp3") if outdir.rstrip("/").endswith("samples") else os.path.join(outdir, f"{cid}.mp3")
     export(best["wav"], mp3)
     noisy, detail = tail_static(mp3)
     if noisy:
@@ -258,10 +354,13 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("ids", nargs="*")
     ap.add_argument("--voice", default="Sulafat")
-    ap.add_argument("--out", default=os.path.join(ROOT, "voiceover"))
+    ap.add_argument("--out", default=OUT_DIR)
+    ap.add_argument("--work", help="folder for raw takes and reports (default .sandbox/voiceover[/<set>])")
     ap.add_argument("--tries", type=int, default=4)
     ap.add_argument("--jobs", type=int, default=4)
     a = ap.parse_args()
+    if a.work:
+        WORK = a.work
     os.makedirs(a.out, exist_ok=True)
     ids = a.ids or list(SCRIPT)
     with cf.ThreadPoolExecutor(a.jobs) as ex:
