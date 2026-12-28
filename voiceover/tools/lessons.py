@@ -295,6 +295,7 @@ def split(x, texts, floor=-48.0, hop=0.01, wav=None):
     """Cut a batch into len(texts) items at its longest silences. Returns (segments in s, note); note is set
     when the choice was not clear (then the cuts come from a fit to the expected lengths)."""
     lv = levels(x, hop)
+    floor = min(-35.0, max(floor, sorted(lv)[len(lv) // 5] + 9))  # takes with a noise floor in the pauses
     loud = [l > floor for l in lv]
     if True not in loud:
         return None, "no sound"
@@ -530,7 +531,7 @@ def build(lesson):
     out = json.load(open(os.path.join(OUT, f"{lesson}.json")))
     missing = [iid for iid, _, _ in items if iid not in out["t"]]
     odd = []
-    for iid, text, _ in items:
+    for iid, _, text in items:  # letters of what was spoken (letter names included)
         s, e = out["t"][iid]; d = e - s
         if d < 0.25 or letters(text) / d < 4:
             odd.append(f"{iid} {d:.2f}s {letters(text) / d:.1f} letters/s")
