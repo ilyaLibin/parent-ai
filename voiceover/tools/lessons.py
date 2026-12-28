@@ -405,6 +405,19 @@ def take(lesson, name, kind, lines, folder=None):
     """One TTS request + split + one check call. Saves .sandbox/lessons-tts/<lesson>/<name>.json."""
     wav = tts(lesson, name, kind, lines, folder)
     x = read_wav(wav)
+    expected = sum(est(t) for _, t in lines) + 1.5 * (len(lines) - 1)
+    lv = levels(x)
+    quiet = min(-35.0, max(-48.0, sorted(lv)[len(lv) // 5] + 9))
+    longest, run = 0, 0
+    for l in lv:  # longest stretch without speech (hiss included)
+        run = run + 1 if l < max(quiet, -40.0) else 0
+        longest = max(longest, run)
+    if len(x) / SR > 2.2 * expected + 10 or longest * 0.01 > 5:
+        json.dump({"name": name, "broken": True, "wav": wav, "seconds": len(x) / SR, "expected": expected,
+                   "longest_silence": longest * 0.01}, open(os.path.join(WORK, folder or lesson, f"{name}-broken.json"), "w"))
+        os.replace(wav, wav[:-4] + "-broken.wav")
+        raise RuntimeError(f"{lesson}/{name}: broken take ({len(x) / SR:.0f}s for ~{expected:.0f}s, "
+                           f"{longest * 0.01:.1f}s without speech); no check call made")
     segs, note = split(x, [t for _, t in lines], wav=wav)
     rep = check(lesson, name, lines, wav)
     by_n = {r["n"]: r for r in rep["items"]}
@@ -453,7 +466,7 @@ def retake(name, keys):
 # ---------------------------------------------------------------- build
 def takes(lesson):
     d = os.path.join(WORK, lesson)
-    return [json.load(open(os.path.join(d, f))) for f in sorted(os.listdir(d)) if f.endswith(".json")]
+    return [json.load(open(os.path.join(d, f))) for f in sorted(os.listdir(d)) if f.endswith(".json") and not f.endswith("-broken.json")]
 
 
 def build(lesson):
@@ -468,7 +481,7 @@ def build(lesson):
             continue
         x = read_wav(tk["wav"])
         audio[tk["name"]] = x
-        g = -16.0 - lufs(x)[0]
+        g = -16.0 - lufs([v for it in tk["items"] if it["seg"] for v in x[int(it["seg"][0] * SR):int(it["seg"][1] * SR)]])[0]  # speech only
         for it in tk["items"]:
             if it["seg"] is None:
                 continue
@@ -478,11 +491,11 @@ def build(lesson):
                 c[it["text"]] = {"lesson": lesson, "take": tk["name"], "wav": tk["wav"], "seg": it["seg"], "gain": g, "id": it["id"]}
     rdir = os.path.join(WORK, "retakes")
     for f in sorted(os.listdir(rdir)) if os.path.isdir(rdir) else []:
-        if not f.endswith(".json"):
+        if not f.endswith(".json") or f.endswith("-broken.json"):
             continue
         tk = json.load(open(os.path.join(rdir, f)))
         x = read_wav(tk["wav"]); audio[tk["name"]] = x
-        g = -16.0 - lufs(x)[0]
+        g = -16.0 - lufs([v for it in tk["items"] if it["seg"] for v in x[int(it["seg"][0] * SR):int(it["seg"][1] * SR)]])[0]  # speech only
         for it in tk["items"]:
             if it.get("lesson") == lesson and choice.get(f"{lesson}|{it['id']}") == tk["name"] and it["seg"]:
                 c[it["text"]] = {"lesson": lesson, "take": tk["name"], "wav": tk["wav"], "seg": it["seg"], "gain": g, "id": it["id"]}
