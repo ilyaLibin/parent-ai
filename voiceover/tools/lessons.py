@@ -179,14 +179,16 @@ NOTES_PISUK = ("Punctuation is the lesson here: a line ending with '.' is a calm
                "comma there is no pause at all.\n")
 
 
-def prompt(lesson, kind, lines):
-    extra = NOTES_LINES + (NOTES_WORDS if kind == "w" else "") + (NOTES_PISUK if lesson == "pisuk" else "")
+def prompt(lesson, kind, lines, notes=""):
+    extra = notes + NOTES_LINES + (NOTES_WORDS if kind == "w" else "") + (NOTES_PISUK if lesson == "pisuk" else "")
     head = make.DIRECTION.replace("#### TRANSCRIPT\n", extra + "#### TRANSCRIPT\n")
     return head + "\n".join(t for _, t in lines)
 
 
 def tts(lesson, name, kind, lines, folder=None):
-    body = {"contents": [{"parts": [{"text": prompt(lesson, kind, lines)}]}],
+    notes_p = os.path.join(WORK, folder or lesson, f"{name}-notes.txt")  # optional per-line notes for a retake
+    notes = open(notes_p).read() if os.path.exists(notes_p) else ""
+    body = {"contents": [{"parts": [{"text": prompt(lesson, kind, lines, notes)}]}],
             "generationConfig": {"responseModalities": ["AUDIO"],
                                  "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": VOICE}}}}}
     res = post("tts", TTS_MODEL, body, f"{lesson}/{name}")
@@ -427,16 +429,16 @@ def lufs(x):
 
 
 # ---------------------------------------------------------------- record / retake
-def take(lesson, name, kind, lines, folder=None):
-    """One TTS request + split + one check call. Saves .sandbox/lessons-tts/<lesson>/<name>.json."""
-    wav = tts(lesson, name, kind, lines, folder)
+def take(lesson, name, kind, lines, folder=None, wav=None):
+    """One TTS request (unless `wav` is an existing take) + split + one check call. Saves .sandbox/lessons-tts/<lesson>/<name>.json."""
+    wav = wav or tts(lesson, name, kind, lines, folder)
     x = read_wav(wav)
     expected = sum(est(t) for _, t in lines) + 1.5 * (len(lines) - 1)
     lv = levels(x)
     quiet = min(-35.0, max(-48.0, sorted(lv)[len(lv) // 5] + 9))
     longest, run = 0, 0
-    for l in lv:  # longest stretch without speech (hiss included)
-        run = run + 1 if l < max(quiet, -40.0) else 0
+    for l in lv:  # longest stretch of hiss without speech (true silence between lines is fine)
+        run = run + 1 if -55.0 < l < max(quiet, -40.0) else 0
         longest = max(longest, run)
     if len(x) / SR > 2.2 * expected + 10 or longest * 0.01 > 5:
         json.dump({"name": name, "broken": True, "wav": wav, "seconds": len(x) / SR, "expected": expected,
@@ -609,6 +611,12 @@ if __name__ == "__main__":
             record(args[0], args[1:])
         elif cmd == "retake":
             retake(args[0], args[1:])  # retake r1 tosafot|g.0 milim|c.1 ...
+        elif cmd == "rescue":  # rescue <lesson> <bNN>: a take the guard refused, after a look
+            lesson, name = args
+            kind, lines = plan(lesson)[int(name[1:]) - 1]
+            src = os.path.join(WORK, lesson, f"{name}-broken.wav"); dst = os.path.join(WORK, lesson, f"{name}.wav")
+            os.replace(src, dst); os.remove(os.path.join(WORK, lesson, f"{name}-broken.json"))
+            take(lesson, name, kind, lines, wav=dst)
         elif cmd == "build":
             build(args[0])
         elif cmd == "usage":
