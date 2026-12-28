@@ -21,3 +21,16 @@ Same model, voice Sulafat, playful style line, pace 6.5–9.8 chars/s for narrat
 - `set_manifest.py`: `safa/shoresh/manifest.json` — sentence starts verified by listening; for word lists the start/end of every word, each cut-out word transcribed to check it.
 - `proofread.py`: a text model's second opinion on the nikud of the word lists.
 - `safa/shoresh/today/`: the whole lesson made with `gemini-2.5-pro-preview-tts` (same voice Sulafat, same prompt and checks; `VO_TTS_MODEL`, `VO_OUT_DIR`) while the 3.8 TTS daily quota was used up; at most 3 takes per clip; `doubtful` in its manifest lists what the checks still flag. Short clips that linear loudnorm can't bring to -16 LUFS under the peak limit get a fixed gain + limiter instead.
+
+## Default process (from 2026-12-29) — cheap mode
+
+The TTS model's daily quota (about 100 requests per day per model on this key's Tier 1, measured: 102 takes on 28.12 before the first 429) is the bottleneck, so every take counts.
+
+1. **One take per clip.** A second take only when the check finds a real error in the words: a wrong, missing, extra or repeated word; a wrong vowel or stress that changes how the word sounds (wrong nikud); the ending cut off; the style direction read aloud; static or a glitch. **Never for pace, tone or energy.** **At most 2 takes**; if both are wrong, keep the better one and list it under `doubtful` in the manifest.
+2. **One check call per take.** A single call that returns the verbatim transcript plus, for every word, whether it sounds as written (as its nikud, when the text is pointed), cut-off, extra words and direction read aloud. No separate second-opinion review, no pace limit (`VO_MAX_CPS`/`VO_MIN_CPS` unset; the pace is only reported).
+3. **Sentence starts without listening when the pauses are clear:** if silencedetect finds exactly the sentence breaks (the n-1 longest pauses are each ≥ 0.25 s and clearly longer than every other pause), use them as they are. Whisper + pause snapping only when they are not clear, and at most one listening call for a boundary that is still unclear.
+4. **Batch short clips into one request**, like the word lists: h1–h5 are read as one list with a long pause (~1.5 s) between items, split at the 4 longest pauses (each must be ≥ 1.0 s and longer than every pause inside an item, else the batch is split differently or h5 is made on its own), and each part is exported as its own file with the normal trimming and loudness. One check call for the batch.
+5. **Word lists:** one request and one check call per list; word start/end come from the split (exact by construction), no listening per word.
+6. No re-verification of clips that are already done, and no manifest run over other sets than the one being made.
+
+Expected for the rest of the shoresh lesson with gemini-3.8-flash-tts: 11 narration requests + 1 batch (h1, h2, h3, h5) + 8 word lists = 20 TTS requests and 20 check calls, at most 40 + 40 with second takes.
