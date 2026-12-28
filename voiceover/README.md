@@ -20,3 +20,4 @@ Same model, voice Sulafat, playful style line, pace 6.5–9.8 chars/s for narrat
 - word lists (`w*`): the take is split into its words at the silences (exactly N parts or the take fails), then rebuilt with exactly 0.7 s from one word's end to the next word's start; no pace limit.
 - `set_manifest.py`: `safa/shoresh/manifest.json` — sentence starts verified by listening; for word lists the start/end of every word, each cut-out word transcribed to check it.
 - `proofread.py`: a text model's second opinion on the nikud of the word lists.
+- `safa/shoresh/today/`: the whole lesson made with `gemini-2.5-pro-preview-tts` (same voice Sulafat, same prompt and checks; `VO_TTS_MODEL`, `VO_OUT_DIR`) while the 3.8 TTS daily quota was used up; at most 3 takes per clip; `doubtful` in its manifest lists what the checks still flag. Short clips that linear loudnorm can't bring to -16 LUFS under the peak limit get a fixed gain + limiter instead.
