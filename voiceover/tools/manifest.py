@@ -12,8 +12,8 @@ def sentences(text):
     return [s for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s]
 
 
-def silences(mp3):
-    log = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", mp3, "-af", "silencedetect=noise=-38dB:d=0.1",
+def silences(mp3, noise=-38, d=0.1):
+    log = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", mp3, "-af", f"silencedetect=noise={noise}dB:d={d}",
                           "-f", "null", "-"], capture_output=True, text=True).stderr
     st = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", log)]
     en = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", log)]
@@ -40,7 +40,8 @@ def starts(mp3, sents, dur):
     import difflib
     sil = silences(mp3)
     lead = sil[0][1] if sil and sil[0][0] < 0.01 else 0.0
-    ends = [e for st, e in sil if lead + 0.2 < e < dur - 0.3]
+    pauses = [(e, e - st) for st, e in sil if lead + 0.2 < e < dur - 0.3]
+    fine = [e for st, e in silences(mp3, -35, 0.05) if lead + 0.2 < e < dur - 0.3]
     ww = whisper_words(mp3)
     want, firsts = [], []
     for x in sents:
@@ -55,10 +56,32 @@ def starts(mp3, sents, dur):
     for i, f in enumerate(firsts[1:], 1):
         j = amap.get(f)
         r = ww[j][0] if j is not None else lead + (dur - lead) * f / len(want)
-        near = [e for e in ends if abs(e - r) <= 0.5 and e - 0.05 > out[-1] + 0.3]
-        t = min(near, key=lambda e: abs(e - r)) - 0.05 if near else max(r, out[-1] + 0.5)
+        # Sentence breaks are pauses: take the pause end near whisper's time, preferring longer pauses
+        # (whisper sometimes splits or merges a word, which shifts its time by a word or two).
+        near = [(e, ln) for e, ln in pauses if abs(e - r) <= 1.2 and e - 0.05 > out[-1] + 0.3]
+        t = max(near, key=lambda p: p[1] - 0.25 * abs(p[0] - r))[0] - 0.05 if near else max(r, out[-1] + 0.5)
+        if VERIFY:
+            t = verified(mp3, sents[i], t, r, out[-1] + 0.3, fine)
         out.append(round(t, 2))
     return out
+
+
+VERIFY = "--no-verify" not in sys.argv
+UNVERIFIED = []
+
+
+def verified(mp3, sentence, guess, r, lo, pauses):
+    """Listen (Gemini) at each pause end near whisper's time r, earliest first, and take the first one whose
+    audio begins with the sentence's first word. Falls back to `guess` (noted in UNVERIFIED)."""
+    from verify_starts import heard
+    first = [skel(w) for w in make.norm_words(sentence)[:2]]
+    cands = sorted({round(e - 0.05, 2) for e in pauses if lo < e - 0.05 and abs(e - r) <= 1.5} | {round(guess, 2)})
+    for t in cands:
+        got = [skel(w) for w in make.norm_words(heard(mp3, t))]
+        if got and (got[0] == first[0] or got[:2] == first[:2]):
+            return t
+    UNVERIFIED.append((os.path.basename(mp3), sentence[:30], guess))
+    return guess
 
 
 def dur_of(mp3):
@@ -68,14 +91,19 @@ def dur_of(mp3):
 # Usage: manifest.py [ids...] — recompute only these chapters (default: all) and keep the other entries as they are.
 path = os.path.join(make.ROOT, "voiceover", "manifest.json")
 old = json.load(open(path)) if os.path.exists(path) else {}
-ids = sys.argv[1:] or list(SCRIPT)
+ids = [a for a in sys.argv[1:] if not a.startswith("--")] or list(SCRIPT)
 chapters = dict(old.get("chapters", {}))
-for cid in ids:
+def chapter(cid):
     text = SCRIPT[cid]
     mp3 = os.path.join(make.ROOT, "voiceover", f"{cid}.mp3")
     d, ss = dur_of(mp3), sentences(text)
-    chapters[cid] = {"file": f"{cid}.mp3", "duration": round(d, 2), "text": text,
-                     "sentences": [{"start": t, "text": s} for t, s in zip(starts(mp3, ss, d), ss)]}
+    return cid, {"file": f"{cid}.mp3", "duration": round(d, 2), "text": text,
+                 "sentences": [{"start": t, "text": s} for t, s in zip(starts(mp3, ss, d), ss)]}
+
+
+import concurrent.futures as cf
+with cf.ThreadPoolExecutor(6) as ex:
+    chapters.update(dict(ex.map(chapter, ids)))
 chapters = {k: chapters[k] for k in SCRIPT if k in chapters}
 samples = old.get("samples") or {
     f"c1-{v}": {"file": f"samples/c1-{v}.mp3", "voice": v, "duration": round(dur_of(os.path.join(make.ROOT, "voiceover", "samples", f"c1-{v}.mp3")), 2)}
@@ -83,5 +111,7 @@ samples = old.get("samples") or {
 man = {"model": make.TTS_MODEL, "voice": VOICE, "format": "mp3, mono, 44.1 kHz, 96 kbps, ~-16 LUFS",
        "sentence_starts": "seconds, estimated: local whisper word times snapped to pauses from ffmpeg silencedetect (about ±0.3 s)", "chapters": chapters, "samples": samples}
 json.dump(man, open(path, "w"), ensure_ascii=False, indent=2)
+if UNVERIFIED:
+    print("UNVERIFIED (no candidate began with the first word):", UNVERIFIED)
 for cid in ids:
     print(cid, chapters[cid]["duration"], [(x["start"], x["text"][:18]) for x in chapters[cid]["sentences"]])
