@@ -21,6 +21,7 @@ DIRECTION = ("# AUDIO PROFILE: Storyteller for kids\n"
              "## THE SCENE\nA cozy room. A warm, lively, smiling storyteller tells curious 8-year-olds "
              "an amazing science story in natural Israeli Hebrew.\n"
              "### DIRECTOR'S NOTES\nStyle: warm, smiling, curious, full of wonder, not a news reader.\n"
+             + os.environ.get("VO_STYLE_EXTRA", "") +
              "Pace: medium-slow, short pauses between sentences.\n"
              "Pronunciation: follow the nikud exactly.\n"
              "#### TRANSCRIPT\n")
@@ -45,7 +46,7 @@ def post(model, body, timeout=180):
 
 
 # Fallback for short texts, where the notes format sometimes gets read out loud.
-DIRECTION_TAGS = "[warm, lively, smiling storyteller for kids; medium-slow pace] "
+DIRECTION_TAGS = "[warm, lively, smiling storyteller for kids; " + os.environ.get("VO_TAG_EXTRA", "") + "medium-slow pace] "
 PROMPT_STYLE = os.environ.get("VO_PROMPT", "notes")
 
 
@@ -115,7 +116,7 @@ def tail_static(path, window=0.3, block=256, sr=16000):
 
 CHECK_PROMPT = """This audio is a Hebrew voiceover for children. The intended text is:
 <<<{text}>>>
-Expected pronunciations: מגמה=MAG-ma, לבה=LA-va, טוף=tuf, גיר=gir, דולומיט=dolo-MIT, קירטון=kir-TON, העתק=he'e-TEK, עוספיה=us-FI-ya, דלית אל־כרמל=DAL-yat el-KAR-mel, זכרון יעקב=zikh-RON ya'a-KOV, בזלת=ba-ZE-let, ממ״ד=ma-MAD, תא=ta, מתחתן=mi-takh-TAN, מכתש=makh-TESH, רמון=ra-MON, מטאור=mete-OR, קמר=KE-mer, נחל=NA-khal, נחלים=nekha-LIM, שחקו=sha-kha-KU, יעלים=ye'e-LIM, אמוניטים=amo-NI-tim, מכסה=mikh-SE.
+Expected pronunciations: מגמה=MAG-ma, לבה=LA-va, טוף=tuf, גיר=gir, דולומיט=dolo-MIT, קירטון=kir-TON, העתק=he'e-TEK, עוספיה=us-FI-ya, דלית אל־כרמל=DAL-yat el-KAR-mel, זכרון יעקב=zikh-RON ya'a-KOV, בזלת=ba-ZE-let, ממ״ד=ma-MAD, תא=ta, מתחתן=mi-takh-TAN, מכתש=makh-TESH, רמון=ra-MON, מטאור=mete-OR, קמר=KE-mer, נחל=NA-khal, נחלים=nekha-LIM, שחקו=sha-kha-KU, יעלים=ye'e-LIM, אמוניטים=amo-NI-tim, מכסה=mikh-SE, אדים=e-DIM, אדי מים=e-DEY MA-yim, גרגר=gar-GER, זעירה=ze'i-RA, ענן=a-NAN, קופאות=kof-OT, פתיתי שלג=pti-TEY SHE-leg, נמסות=ne-ma-SOT, לחמנייה=lakhma-ni-YA, דינוזאור=dino-ZA-ur, נהיה=nih-YA.
 Listen carefully and answer in JSON:
 - transcript: a verbatim Hebrew transcription of exactly what is spoken (without nikud).
 - issues: a list of real problems only: words mispronounced (wrong vowels/stress that a Hebrew-speaking child would notice), words missing, added or repeated, the ending cut off, any English or stage directions/notes read aloud, strong foreign accent, long silences or glitches. Each issue: {{"type": "mispronounced|missing|extra|cutoff|direction_read|accent|glitch", "word": "...", "detail": "..."}}. Empty list if none.

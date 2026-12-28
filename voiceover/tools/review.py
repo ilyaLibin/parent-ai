@@ -10,7 +10,9 @@ WORDS = {"מגמה": "MAG-ma", "לבה": "LA-va", "טוף": "tuf", "גיר": "gi
          "העתק": "he'e-TEK", "עוספיה": "us-FI-ya", "דלית אל־כרמל": "DAL-yat el-KAR-mel", "זכרון יעקב": "zikh-RON ya'a-KOV",
          "בזלת": "ba-ZE-let", "ממ״ד": "ma-MAD", "תא": "ta", "שמתחתן": "she-mi-takh-TAN", "מאובן": "me-u-BAN", "נהיה": "nih-YA",
          "מכתש": "makh-TESH", "רמון": "ra-MON", "מטאור": "mete-OR", "קמר": "KE-mer", "נחלים": "nekha-LIM", "נחל": "NA-khal",
-         "שחקו": "sha-kha-KU", "יעלים": "ye'e-LIM", "אמוניטים": "amo-NI-tim", "מכסה": "mikh-SE"}
+         "שחקו": "sha-kha-KU", "יעלים": "ye'e-LIM", "אמוניטים": "amo-NI-tim", "מכסה": "mikh-SE",
+         "אדים": "e-DIM", "אדי מים": "e-DEY MA-yim", "לגרגר": "le-gar-GER", "זעירה": "ze'i-RA", "ענן": "a-NAN", "קופאות": "kof-OT",
+         "פתיתי שלג": "pti-TEY SHE-leg", "נמסות": "ne-ma-SOT", "לחמנייה": "lakhma-ni-YA", "דינוזאור": "dino-ZA-ur"}
 SCHEMA = {"type": "object", "properties": {
     "words": {"type": "array", "items": {"type": "object", "properties": {
         "word": {"type": "string"}, "heard": {"type": "string"}, "correct": {"type": "boolean"}}, "required": ["word", "heard", "correct"]}},
