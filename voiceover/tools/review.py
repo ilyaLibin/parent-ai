@@ -8,7 +8,9 @@ from script import SCRIPT
 MODEL = "gemini-3.1-pro-preview"
 WORDS = {"מגמה": "MAG-ma", "לבה": "LA-va", "טוף": "tuf", "גיר": "gir", "דולומיט": "do-lo-MIT", "קירטון": "kir-TON",
          "העתק": "he'e-TEK", "עוספיה": "us-FI-ya", "דלית אל־כרמל": "DAL-yat el-KAR-mel", "זכרון יעקב": "zikh-RON ya'a-KOV",
-         "בזלת": "ba-ZE-let", "ממ״ד": "ma-MAD", "תא": "ta", "שמתחתן": "she-mi-takh-TAN", "מאובן": "me-u-BAN", "נהיה": "nih-YA"}
+         "בזלת": "ba-ZE-let", "ממ״ד": "ma-MAD", "תא": "ta", "שמתחתן": "she-mi-takh-TAN", "מאובן": "me-u-BAN", "נהיה": "nih-YA",
+         "מכתש": "makh-TESH", "רמון": "ra-MON", "מטאור": "mete-OR", "קמר": "KE-mer", "נחלים": "nekha-LIM", "נחל": "NA-khal",
+         "שחקו": "sha-kha-KU", "יעלים": "ye'e-LIM", "אמוניטים": "amo-NI-tim", "מכסה": "mikh-SE"}
 SCHEMA = {"type": "object", "properties": {
     "words": {"type": "array", "items": {"type": "object", "properties": {
         "word": {"type": "string"}, "heard": {"type": "string"}, "correct": {"type": "boolean"}}, "required": ["word", "heard", "correct"]}},
@@ -19,7 +21,8 @@ SCHEMA = {"type": "object", "properties": {
 
 def review(path, cid):
     text = SCRIPT[cid]
-    targets = {w: p for w, p in WORDS.items() if w.replace("־", "") in text.replace("־", "") or w in text}
+    import re
+    targets = {w: p for w, p in WORDS.items() if re.search("(?<![\u05D0-\u05EA])[\u05D4\u05D5\u05D1\u05DC\u05DE\u05E9]{0,2}" + re.escape(w) + "(?![\u05D0-\u05EA])", text)}
     prompt = (f"Hebrew children's voiceover. Intended text: <<<{text}>>>\n"
               f"For each of these words, write how it is actually pronounced in the audio (Latin letters, stressed syllable in CAPS) "
               f"and whether it matches the expected pronunciation: {json.dumps(targets, ensure_ascii=False)}.\n"

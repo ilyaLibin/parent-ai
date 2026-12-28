@@ -65,16 +65,23 @@ def dur_of(mp3):
     return float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", mp3]))
 
 
-chapters = {}
-for cid, text in SCRIPT.items():
+# Usage: manifest.py [ids...] — recompute only these chapters (default: all) and keep the other entries as they are.
+path = os.path.join(make.ROOT, "voiceover", "manifest.json")
+old = json.load(open(path)) if os.path.exists(path) else {}
+ids = sys.argv[1:] or list(SCRIPT)
+chapters = dict(old.get("chapters", {}))
+for cid in ids:
+    text = SCRIPT[cid]
     mp3 = os.path.join(make.ROOT, "voiceover", f"{cid}.mp3")
     d, ss = dur_of(mp3), sentences(text)
     chapters[cid] = {"file": f"{cid}.mp3", "duration": round(d, 2), "text": text,
                      "sentences": [{"start": t, "text": s} for t, s in zip(starts(mp3, ss, d), ss)]}
-samples = {f"c1-{v}": {"file": f"samples/c1-{v}.mp3", "voice": v, "duration": round(dur_of(os.path.join(make.ROOT, "voiceover", "samples", f"c1-{v}.mp3")), 2)}
-           for v in ("Puck", "Laomedeia")}
+chapters = {k: chapters[k] for k in SCRIPT if k in chapters}
+samples = old.get("samples") or {
+    f"c1-{v}": {"file": f"samples/c1-{v}.mp3", "voice": v, "duration": round(dur_of(os.path.join(make.ROOT, "voiceover", "samples", f"c1-{v}.mp3")), 2)}
+    for v in ("Puck", "Laomedeia")}
 man = {"model": make.TTS_MODEL, "voice": VOICE, "format": "mp3, mono, 44.1 kHz, 96 kbps, ~-16 LUFS",
        "sentence_starts": "seconds, estimated: local whisper word times snapped to pauses from ffmpeg silencedetect (about ±0.3 s)", "chapters": chapters, "samples": samples}
-json.dump(man, open(os.path.join(make.ROOT, "voiceover", "manifest.json"), "w"), ensure_ascii=False, indent=2)
-for cid, c in chapters.items():
-    print(cid, c["duration"], [s["start"] for s in c["sentences"]])
+json.dump(man, open(path, "w"), ensure_ascii=False, indent=2)
+for cid in ids:
+    print(cid, chapters[cid]["duration"], [(x["start"], x["text"][:18]) for x in chapters[cid]["sentences"]])

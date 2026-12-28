@@ -5,7 +5,7 @@ Usage: make.py [ids...] [--voice NAME] [--out DIR] [--tries N]
 The API key is read from $GEMINI_KEY_FILE (default .sandbox/gemini.key); it is never printed.
 Raw WAVs, attempts and check reports go to .sandbox/voiceover/ (gitignored).
 """
-import argparse, base64, concurrent.futures as cf, difflib, json, os, re, subprocess, sys, time, urllib.request, wave
+import argparse, base64, concurrent.futures as cf, difflib, json, math, os, re, struct, subprocess, sys, time, urllib.request, wave
 
 sys.path.insert(0, os.path.dirname(__file__))
 from script import SCRIPT, with_nikud
@@ -49,6 +49,30 @@ DIRECTION_TAGS = "[warm, lively, smiling storyteller for kids; medium-slow pace]
 PROMPT_STYLE = os.environ.get("VO_PROMPT", "notes")
 
 
+def pcm_from_response(raw, mime):
+    """The TTS may return a whole WAV file (RIFF, with a trailing C2PA metadata chunk) or bare PCM.
+    Keep only the bytes of the `data` chunk, by its declared size; anything else decoded as PCM is loud static."""
+    rate = int(re.search(r"rate=(\d+)", mime).group(1)) if "rate=" in mime else 24000
+    if raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
+        return raw[: len(raw) // 2 * 2], rate
+    pos, pcm = 12, None
+    while pos + 8 <= len(raw):
+        cid, size = struct.unpack("<4sI", raw[pos:pos + 8])
+        body = raw[pos + 8:pos + 8 + size]
+        if cid == b"fmt ":
+            fmt, ch, rate, _, _, bits = struct.unpack("<HHIIHH", body[:16])
+            if (fmt, ch, bits) != (1, 1, 16):
+                raise RuntimeError(f"unexpected WAV format {fmt}/{ch}ch/{bits}bit")
+        elif cid == b"data":
+            if len(body) < size:
+                raise RuntimeError(f"WAV data chunk truncated ({len(body)} of {size} bytes)")
+            pcm = body
+        pos += 8 + size + (size & 1)
+    if pcm is None:
+        raise RuntimeError("WAV without a data chunk")
+    return pcm, rate
+
+
 def tts(text, voice, path):
     prefix = DIRECTION_TAGS if PROMPT_STYLE == "tags" else DIRECTION
     body = {"contents": [{"parts": [{"text": prefix + with_nikud(text)}]}],
@@ -56,16 +80,42 @@ def tts(text, voice, path):
                                  "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}}
     res = post(TTS_MODEL, body)
     part = res["candidates"][0]["content"]["parts"][0]["inlineData"]
-    rate = int(re.search(r"rate=(\d+)", part.get("mimeType", "")).group(1)) if "rate=" in part.get("mimeType", "") else 24000
-    pcm = base64.b64decode(part["data"])
+    pcm, rate = pcm_from_response(base64.b64decode(part["data"]), part.get("mimeType", ""))
     with wave.open(path, "wb") as w:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate); w.writeframes(pcm)
     return len(pcm) / 2 / rate
 
 
+def tail_static(path, window=0.3, block=256, sr=16000):
+    """Loud, spectrally flat sound in the last `window` s before the trailing silence (= decoded non-audio bytes).
+    Returns (bad, detail). Measured at 16 kHz: static -4..-15 dBFS with flatness 0.22-0.58; speech louder than -20 dBFS stays at or below 0.07."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"],
+                         capture_output=True, check=True).stdout
+    x = struct.unpack(f"<{len(raw) // 2}h", raw)
+    blocks = [x[i:i + block] for i in range(0, len(x) - block + 1, block)]
+    level = [10 * math.log10(max(1e-12, sum(v * v for v in b) / block) / 32768 ** 2) for b in blocks]
+    last = max((i for i, l in enumerate(level) if l > -50), default=-1)  # speech (or static) end
+    if last < 0:
+        return True, "no audio"
+    first = max(0, last + 1 - int(window * sr / block))
+    win = [0.5 - 0.5 * math.cos(2 * math.pi * n / block) for n in range(block)]
+    bad = 0
+    for b, l in zip(blocks[first:last + 1], level[first:last + 1]):
+        if l <= -20:
+            continue
+        spec = []
+        for k in range(1, block // 2):
+            re_ = sum(b[n] * win[n] * math.cos(2 * math.pi * k * n / block) for n in range(block))
+            im_ = sum(b[n] * win[n] * math.sin(2 * math.pi * k * n / block) for n in range(block))
+            spec.append(re_ * re_ + im_ * im_ + 1e-9)
+        flat = math.exp(sum(math.log(p) for p in spec) / len(spec)) / (sum(spec) / len(spec))
+        bad += flat > 0.15
+    return bad * block / sr >= 0.05, f"{bad * block / sr:.2f}s of loud flat noise in the last {window}s"
+
+
 CHECK_PROMPT = """This audio is a Hebrew voiceover for children. The intended text is:
 <<<{text}>>>
-Expected pronunciations: מגמה=MAG-ma, לבה=LA-va, טוף=tuf, גיר=gir, דולומיט=dolo-MIT, קירטון=kir-TON, העתק=he'e-TEK, עוספיה=us-FI-ya, דלית אל־כרמל=DAL-yat el-KAR-mel, זכרון יעקב=zikh-RON ya'a-KOV, בזלת=ba-ZE-let, ממ״ד=ma-MAD, תא=ta, מתחתן=mi-takh-TAN.
+Expected pronunciations: מגמה=MAG-ma, לבה=LA-va, טוף=tuf, גיר=gir, דולומיט=dolo-MIT, קירטון=kir-TON, העתק=he'e-TEK, עוספיה=us-FI-ya, דלית אל־כרמל=DAL-yat el-KAR-mel, זכרון יעקב=zikh-RON ya'a-KOV, בזלת=ba-ZE-let, ממ״ד=ma-MAD, תא=ta, מתחתן=mi-takh-TAN, מכתש=makh-TESH, רמון=ra-MON, מטאור=mete-OR, קמר=KE-mer, נחל=NA-khal, נחלים=nekha-LIM, שחקו=sha-kha-KU, יעלים=ye'e-LIM, אמוניטים=amo-NI-tim, מכסה=mikh-SE.
 Listen carefully and answer in JSON:
 - transcript: a verbatim Hebrew transcription of exactly what is spoken (without nikud).
 - issues: a list of real problems only: words mispronounced (wrong vowels/stress that a Hebrew-speaking child would notice), words missing, added or repeated, the ending cut off, any English or stage directions/notes read aloud, strong foreign accent, long silences or glitches. Each issue: {{"type": "mispronounced|missing|extra|cutoff|direction_read|accent|glitch", "word": "...", "detail": "..."}}. Empty list if none.
@@ -113,10 +163,11 @@ def ff(*args):
 
 def speech_bounds(wav, total):
     log = ff("-i", wav, "-af", "silencedetect=noise=-45dB:d=0.05", "-f", "null", "-")
-    starts = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", log)]
-    ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", log)]
-    first = ends[0] if starts and starts[0] < 0.01 and ends else 0.0
-    last = starts[-1] if starts and (len(ends) < len(starts)) else total
+    sil = list(zip([float(x) for x in re.findall(r"silence_start: ([\d.]+)", log)],
+                   [float(x) for x in re.findall(r"silence_end: ([\d.]+)", log)] + [total]))
+    first = sil[0][1] if sil and sil[0][0] < 0.01 else 0.0
+    # Trailing silence: ffmpeg either never closes it or closes it at end of file.
+    last = sil[-1][0] if sil and sil[-1][1] >= total - 0.01 else total
     return first, last
 
 
@@ -148,6 +199,10 @@ def one(cid, voice, outdir, tries):
         if not 0.6 * expected < dur < 1.8 * expected:
             rep["issues"].append({"type": "glitch", "word": "", "detail": f"duration {dur:.1f}s vs ~{expected:.0f}s expected"})
             rep["pass"] = False; rep["score"] += 10
+        noisy, detail = tail_static(wav)
+        if noisy:
+            rep["issues"].append({"type": "glitch", "word": "", "detail": "static at the end: " + detail})
+            rep["pass"] = False; rep["score"] += 10
         attempts.append(rep)
         print(f"{cid} try{t}: pass={rep['pass']} ratio={rep['word_ratio']} issues={len(rep['issues'])} {rep['word_diff'][:3]}", flush=True)
         if rep["pass"]:
@@ -157,6 +212,9 @@ def one(cid, voice, outdir, tries):
     best = min(attempts, key=lambda r: r["score"])
     mp3 = os.path.join(outdir, f"{cid}.mp3") if outdir.endswith("voiceover") else os.path.join(outdir, f"{cid}-{voice}.mp3")
     export(best["wav"], mp3)
+    noisy, detail = tail_static(mp3)
+    if noisy:
+        raise RuntimeError(f"{cid}: exported file has static at the end ({detail})")
     json.dump({"chosen": best, "attempts": attempts}, open(os.path.join(WORK, voice, f"{cid}-report.json"), "w"), ensure_ascii=False, indent=1)
     return cid, best
 
