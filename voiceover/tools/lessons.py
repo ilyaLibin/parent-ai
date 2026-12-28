@@ -292,10 +292,36 @@ def whisper_cuts(wav, texts, runs, hop):
 
 
 def split(x, texts, floor=-48.0, hop=0.01, wav=None):
+    """Try the adaptive floor, then +4 and +8 dB (hiss can grow during a long take); the first clear split wins.
+    If none is clear: the first floor that finds enough pauses, with whisper deciding."""
+    lv = levels(x, hop)
+    base = min(-35.0, max(floor, sorted(lv)[len(lv) // 5] + 9))
+    tried = []
+    for f in [base] + [f for f in (base + 4, base + 8) if f <= -35.0]:
+        segs, note = split_at(x, texts, f, hop)
+        if segs and note is None:
+            if f != base:  # let soft word edges below the raised floor back in (<= 80 ms, never into the next item)
+                out, prev = [], 0.0
+                for k, (a, b) in enumerate(segs):
+                    nxt = segs[k + 1][0] if k + 1 < len(segs) else len(lv) * hop
+                    i, j = int(round(a / hop)), int(round(b / hop))
+                    for _ in range(8):
+                        if i - 1 > prev / hop + 3 and lv[i - 1] > base: i -= 1
+                        if j + 1 < nxt / hop - 3 and lv[j] > base: j += 1
+                    out.append((i * hop, j * hop)); prev = j * hop
+                segs = out
+            return segs, None if f == base else f"clear at floor {f:.0f} dB"
+        tried.append((f, segs, note))
+    for f, segs, note in tried:
+        if segs:
+            return split_at(x, texts, f, hop, wav)
+    return tried[0][1], tried[0][2]
+
+
+def split_at(x, texts, floor, hop=0.01, wav=None):
     """Cut a batch into len(texts) items at its longest silences. Returns (segments in s, note); note is set
     when the choice was not clear (then the cuts come from a fit to the expected lengths)."""
     lv = levels(x, hop)
-    floor = min(-35.0, max(floor, sorted(lv)[len(lv) // 5] + 9))  # takes with a noise floor in the pauses
     loud = [l > floor for l in lv]
     if True not in loud:
         return None, "no sound"
