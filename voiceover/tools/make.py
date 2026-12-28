@@ -8,7 +8,7 @@ Raw WAVs, attempts and check reports go to .sandbox/voiceover/ (gitignored).
 import argparse, base64, concurrent.futures as cf, difflib, json, math, os, re, struct, subprocess, sys, time, urllib.request, wave
 
 sys.path.insert(0, os.path.dirname(__file__))
-from script import SCRIPT, with_nikud
+from script import SCRIPT, with_nikud, pron_hints
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 WORK = os.path.join(ROOT, ".sandbox", "voiceover")
@@ -48,6 +48,7 @@ def post(model, body, timeout=180):
 # Fallback for short texts, where the notes format sometimes gets read out loud.
 DIRECTION_TAGS = "[warm, lively, smiling storyteller for kids; " + os.environ.get("VO_TAG_EXTRA", "") + "medium-slow pace] "
 PROMPT_STYLE = os.environ.get("VO_PROMPT", "notes")
+MAX_CPS = float(os.environ.get("VO_MAX_CPS", "0")) or None
 
 
 def pcm_from_response(raw, mime):
@@ -74,8 +75,8 @@ def pcm_from_response(raw, mime):
     return pcm, rate
 
 
-def tts(text, voice, path):
-    prefix = DIRECTION_TAGS if PROMPT_STYLE == "tags" else DIRECTION
+def tts(text, voice, path, style=None):
+    prefix = DIRECTION_TAGS if (style or PROMPT_STYLE) == "tags" else DIRECTION
     body = {"contents": [{"parts": [{"text": prefix + with_nikud(text)}]}],
             "generationConfig": {"responseModalities": ["AUDIO"],
                                  "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}}
@@ -117,6 +118,7 @@ def tail_static(path, window=0.3, block=256, sr=16000):
 CHECK_PROMPT = """This audio is a Hebrew voiceover for children. The intended text is:
 <<<{text}>>>
 Expected pronunciations: מגמה=MAG-ma, לבה=LA-va, טוף=tuf, גיר=gir, דולומיט=dolo-MIT, קירטון=kir-TON, העתק=he'e-TEK, עוספיה=us-FI-ya, דלית אל־כרמל=DAL-yat el-KAR-mel, זכרון יעקב=zikh-RON ya'a-KOV, בזלת=ba-ZE-let, ממ״ד=ma-MAD, תא=ta, מתחתן=mi-takh-TAN, מכתש=makh-TESH, רמון=ra-MON, מטאור=mete-OR, קמר=KE-mer, נחל=NA-khal, נחלים=nekha-LIM, שחקו=sha-kha-KU, יעלים=ye'e-LIM, אמוניטים=amo-NI-tim, מכסה=mikh-SE, אדים=e-DIM, אדי מים=e-DEY MA-yim, גרגר=gar-GER, זעירה=ze'i-RA, ענן=a-NAN, קופאות=kof-OT, פתיתי שלג=pti-TEY SHE-leg, נמסות=ne-ma-SOT, לחמנייה=lakhma-ni-YA, דינוזאור=dino-ZA-ur, נהיה=nih-YA.
+{extra}
 Listen carefully and answer in JSON:
 - transcript: a verbatim Hebrew transcription of exactly what is spoken (without nikud).
 - issues: a list of real problems only: words mispronounced (wrong vowels/stress that a Hebrew-speaking child would notice), words missing, added or repeated, the ending cut off, any English or stage directions/notes read aloud, strong foreign accent, long silences or glitches. Each issue: {{"type": "mispronounced|missing|extra|cutoff|direction_read|accent|glitch", "word": "...", "detail": "..."}}. Empty list if none.
@@ -138,7 +140,7 @@ def norm_words(s):
 def check(text, wav):
     data = base64.b64encode(open(wav, "rb").read()).decode()
     body = {"contents": [{"parts": [{"inlineData": {"mimeType": "audio/wav", "data": data}},
-                                    {"text": CHECK_PROMPT.format(text=text)}]}],
+                                    {"text": CHECK_PROMPT.format(text=text, extra=("For this clip also: " + pron_hints(text)) if pron_hints(text) else "")}]}],
             "generationConfig": {"responseMimeType": "application/json", "responseSchema": CHECK_SCHEMA, "temperature": 0}}
     res = post(CHECK_MODEL, body)
     out = json.loads(res["candidates"][0]["content"]["parts"][0]["text"])
@@ -188,14 +190,24 @@ def export(wav, mp3):
 def one(cid, voice, outdir, tries):
     os.makedirs(os.path.join(WORK, voice), exist_ok=True)
     attempts = []
+    style = None
     for t in range(1, tries + 1):
         wav = os.path.join(WORK, voice, f"{cid}-try{t}.wav")
+        # Two takes that read the notes aloud: switch this clip to the short inline tag direction.
+        if style is None and sum(any(i.get("type") == "direction_read" for i in a["issues"]) for a in attempts) >= 2:
+            style = "tags"
         try:
-            dur = tts(SCRIPT[cid], voice, wav)
+            dur = tts(SCRIPT[cid], voice, wav, style)
             rep = check(SCRIPT[cid], wav)
         except Exception as e:
             print(f"{cid} try{t}: error {e}", flush=True); continue
-        rep.update(try_=t, wav=wav, raw_duration=round(dur, 2))
+        rep.update(try_=t, wav=wav, raw_duration=round(dur, 2), style=style or PROMPT_STYLE)
+        # Optional pace limit (VO_MAX_CPS, characters of script per second of raw audio).
+        cps = len(SCRIPT[cid]) / dur
+        rep["cps"] = round(cps, 2)
+        if MAX_CPS and cps > MAX_CPS:
+            rep["issues"].append({"type": "pace", "word": "", "detail": f"too fast: {cps:.1f} chars/s (limit {MAX_CPS})"})
+            rep["pass"] = False; rep["score"] += 2 + 3 * (cps - MAX_CPS)
         expected = len(SCRIPT[cid]) / 9.5  # ~9.5 chars/s at this pace
         if not 0.6 * expected < dur < 1.8 * expected:
             rep["issues"].append({"type": "glitch", "word": "", "detail": f"duration {dur:.1f}s vs ~{expected:.0f}s expected"})
@@ -205,7 +217,7 @@ def one(cid, voice, outdir, tries):
             rep["issues"].append({"type": "glitch", "word": "", "detail": "static at the end: " + detail})
             rep["pass"] = False; rep["score"] += 10
         attempts.append(rep)
-        print(f"{cid} try{t}: pass={rep['pass']} ratio={rep['word_ratio']} issues={len(rep['issues'])} {rep['word_diff'][:3]}", flush=True)
+        print(f"{cid} try{t}: pass={rep['pass']} ratio={rep['word_ratio']} cps={rep['cps']} issues={[i['type'] for i in rep['issues']]} {rep['word_diff'][:3]}", flush=True)
         if rep["pass"]:
             break
     if not attempts:

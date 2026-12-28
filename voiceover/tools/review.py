@@ -3,7 +3,7 @@
 import base64, concurrent.futures as cf, json, os, sys
 sys.path.insert(0, os.path.dirname(__file__))
 import make
-from script import SCRIPT
+from script import SCRIPT, PRON, mentions
 
 MODEL = "gemini-3.1-pro-preview"
 WORDS = {"מגמה": "MAG-ma", "לבה": "LA-va", "טוף": "tuf", "גיר": "gir", "דולומיט": "do-lo-MIT", "קירטון": "kir-TON",
@@ -21,10 +21,12 @@ SCHEMA = {"type": "object", "properties": {
     "required": ["words", "other_problems", "ending_complete", "sounds_like"]}
 
 
+WORDS = {**WORDS, **PRON}
+
+
 def review(path, cid):
     text = SCRIPT[cid]
-    import re
-    targets = {w: p for w, p in WORDS.items() if re.search("(?<![\u05D0-\u05EA])[\u05D4\u05D5\u05D1\u05DC\u05DE\u05E9]{0,2}" + re.escape(w) + "(?![\u05D0-\u05EA])", text)}
+    targets = {w: p for w, p in WORDS.items() if mentions(w, text)}
     prompt = (f"Hebrew children's voiceover. Intended text: <<<{text}>>>\n"
               f"For each of these words, write how it is actually pronounced in the audio (Latin letters, stressed syllable in CAPS) "
               f"and whether it matches the expected pronunciation: {json.dumps(targets, ensure_ascii=False)}.\n"
