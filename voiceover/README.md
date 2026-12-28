@@ -34,3 +34,6 @@ The TTS model's daily quota (about 100 requests per day per model on this key's 
 6. No re-verification of clips that are already done, and no manifest run over other sets than the one being made.
 
 Expected for the rest of the shoresh lesson with gemini-3.8-flash-tts: 11 narration requests + 1 batch (h1, h2, h3, h5) + 8 word lists = 20 TTS requests and 20 check calls, at most 40 + 40 with second takes.
+
+## Placeholder voice (macOS Carmit, no network, no cost)
+`tools/placeholder.py <in_dir> <out_dir> [--rate 155] [--gap 0.30] [--pad 0.03] [--letter-names]`: one `say -v Carmit` call per item (Hebrew with nikud), each item's silence set to ~0.03 s at both ends, items joined with 0.30 s of silence → `<lesson>.mp3` (mono, 24 kHz, 40 kbps, ~-16 LUFS for the whole file; gain, plus a delay-compensated limiter only if peaks would pass -1 dBFS) and `<lesson>.json` = `{"dur", "t": {id: [start, end]}}` (3 decimals, the trimmed item inside the file). A standalone letter with a geresh (ק׳) is said as the letter's name by Carmit herself (checked for all 22 letters); an ASCII/typographic apostrophe instead of ׳ is turned into ׳ (Carmit reads `'` wrongly); `--letter-names` replaces letter + geresh by the pointed name. Test: `placeholder/test/`.
