@@ -49,6 +49,7 @@ def post(model, body, timeout=180):
 DIRECTION_TAGS = "[warm, lively, smiling storyteller for kids; " + os.environ.get("VO_TAG_EXTRA", "") + "medium-slow pace] "
 PROMPT_STYLE = os.environ.get("VO_PROMPT", "notes")
 MAX_CPS = float(os.environ.get("VO_MAX_CPS", "0")) or None
+MIN_CPS = float(os.environ.get("VO_MIN_CPS", "0")) or None
 
 
 def pcm_from_response(raw, mime):
@@ -187,6 +188,20 @@ def export(wav, mp3):
     ff("-y", "-i", wav, "-af", af, "-ac", "1", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "96k", mp3)
 
 
+def start_blip(wav):
+    """A short sound (breath/click < 0.2 s) followed by >= 0.2 s of silence before the first word."""
+    log = ff("-i", wav, "-af", "silencedetect=noise=-45dB:d=0.05", "-f", "null", "-")
+    st = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", log)]
+    en = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", log)]
+    sil = list(zip(st, en))
+    if sil and sil[0][0] < 0.01:
+        sil = sil[1:]  # leading silence
+    first_sound = 0.0 if not st or st[0] > 0.01 else en[0]
+    if sil and sil[0][0] - first_sound < 0.2 and sil[0][1] - sil[0][0] >= 0.2:
+        return True, f"{sil[0][0] - first_sound:.2f}s sound, then {sil[0][1] - sil[0][0]:.2f}s silence before the first word"
+    return False, ""
+
+
 def one(cid, voice, outdir, tries):
     os.makedirs(os.path.join(WORK, voice), exist_ok=True)
     attempts = []
@@ -208,10 +223,17 @@ def one(cid, voice, outdir, tries):
         if MAX_CPS and cps > MAX_CPS:
             rep["issues"].append({"type": "pace", "word": "", "detail": f"too fast: {cps:.1f} chars/s (limit {MAX_CPS})"})
             rep["pass"] = False; rep["score"] += 2 + 3 * (cps - MAX_CPS)
+        if MIN_CPS and cps < MIN_CPS:
+            rep["issues"].append({"type": "pace", "word": "", "detail": f"too slow: {cps:.1f} chars/s (limit {MIN_CPS})"})
+            rep["pass"] = False; rep["score"] += 2 + 3 * (MIN_CPS - cps)
         expected = len(SCRIPT[cid]) / 9.5  # ~9.5 chars/s at this pace
         if not 0.6 * expected < dur < 1.8 * expected:
             rep["issues"].append({"type": "glitch", "word": "", "detail": f"duration {dur:.1f}s vs ~{expected:.0f}s expected"})
             rep["pass"] = False; rep["score"] += 10
+        blip, bdetail = start_blip(wav)
+        if blip:
+            rep["issues"].append({"type": "glitch", "word": "", "detail": "start: " + bdetail})
+            rep["pass"] = False; rep["score"] += 4
         noisy, detail = tail_static(wav)
         if noisy:
             rep["issues"].append({"type": "glitch", "word": "", "detail": "static at the end: " + detail})
