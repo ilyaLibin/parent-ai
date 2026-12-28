@@ -42,6 +42,12 @@ def main():
     clips = dict(old.get("clips", {}))
     with cf.ThreadPoolExecutor(6) as ex:
         clips.update(dict(ex.map(lambda c: words(c) if c in SET.WORDS else narration(c), ids)))
+    for c in ids:  # what the checks still flag on the kept take (rounds.py)
+        f = os.path.join(make.WORK, f"{c}-final.json")
+        doubts = json.load(open(f))["problems"] if os.path.exists(f) else []
+        clips[c].pop("doubtful", None)
+        if doubts:
+            clips[c]["doubtful"] = doubts
     clips = {k: clips[k] for k in SET.SCRIPT if k in clips}
     man = {"model": make.TTS_MODEL, "voice": "Sulafat", "format": "mp3, mono, 44.1 kHz, 96 kbps, ~-16 LUFS",
            "sentence_starts": "seconds; whisper word times snapped to pauses, then checked by listening (the earliest pause end "

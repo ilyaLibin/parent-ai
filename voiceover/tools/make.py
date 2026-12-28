@@ -12,7 +12,7 @@ from script import SCRIPT, with_nikud, pron_hints
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 WORK = os.path.join(ROOT, ".sandbox", "voiceover")
-TTS_MODEL = "gemini-3.8-flash-tts"
+TTS_MODEL = os.environ.get("VO_TTS_MODEL", "gemini-3.8-flash-tts")
 CHECK_MODEL = "gemini-3.8-flash"
 API = "https://generativelanguage.googleapis.com/v1beta/models/"
 # VO_SET=<module in tools/> switches to another script set (own output folder and work folder).
@@ -25,6 +25,10 @@ if SET:
     SCRIPT, with_nikud, pron_hints = SET_MOD.SCRIPT, SET_MOD.tts_text, SET_MOD.pron_hints
     WORK = os.path.join(WORK, SET)
     OUT_DIR = os.path.join(ROOT, SET_MOD.OUT_DIR)
+if os.environ.get("VO_OUT_DIR"):  # e.g. a version made with another TTS model
+    OUT_DIR = os.path.join(ROOT, os.environ["VO_OUT_DIR"])
+if TTS_MODEL != "gemini-3.8-flash-tts":
+    WORK = os.path.join(WORK, TTS_MODEL)
 
 
 def plain_len(text):
@@ -211,6 +215,29 @@ def export(wav, mp3):
           f"measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true")
     af = f"{trim},aresample=44100,{ln},aresample=44100,adelay=150:all=1,apad=pad_dur=0.40"
     ff("-y", "-i", wav, "-af", af, "-ac", "1", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "96k", mp3)
+    # Short clips: linear loudnorm can't reach the target under the peak limit. Then use a fixed gain + limiter.
+    got = loudness(mp3)
+    if abs(got + 16) > 0.7:
+        raw = loudness_of_trim(wav, trim)
+        gain = -16 - raw
+        for _ in range(3):  # the limiter takes back part of the gain; adjust and redo
+            af = (f"{trim},aresample=44100,volume={gain:.2f}dB,alimiter=limit=0.84:level=false:attack=2:release=60,"
+                  f"adelay=150:all=1,apad=pad_dur=0.40")
+            ff("-y", "-i", wav, "-af", af, "-ac", "1", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "96k", mp3)
+            got = loudness(mp3)
+            if abs(got + 16) <= 0.5:
+                break
+            gain += -16 - got
+
+
+def loudness_of_trim(wav, trim):
+    log = ff("-i", wav, "-af", f"{trim},ebur128", "-f", "null", "-")
+    return float(re.findall(r"I:\s+(-?[\d.]+) LUFS", log)[-1])
+
+
+def loudness(path):
+    log = ff("-i", path, "-af", "ebur128", "-f", "null", "-")
+    return float(re.findall(r"I:\s+(-?[\d.]+) LUFS", log)[-1])
 
 
 def frames_db(path, sr=16000, hop=0.01):

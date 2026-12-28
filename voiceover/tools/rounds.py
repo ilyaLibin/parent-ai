@@ -16,18 +16,20 @@ def problems(r):
 def run(cid, n):
     rounds = []
     for i in range(1, n + 1):
+        tries = TRIES[min(i, len(TRIES)) - 1]
         d = os.path.join(make.WORK, "rounds", f"{cid}-r{i}")
         shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
-        p = subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), "make.py"), cid, "--work", d, "--out", d, "--jobs", "1"],
+        p = subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), "make.py"), cid, "--work", d, "--out", d, "--jobs", "1", "--tries", str(tries)],
                            capture_output=True, text=True)
         mp3 = os.path.join(d, f"{cid}.mp3")
         if not os.path.exists(mp3):
             print(f"{cid} r{i}: make failed {p.stderr[-300:]}", flush=True); continue
         rep = json.load(open(os.path.join(d, "Sulafat", f"{cid}-report.json")))
         rev = review.review_pointed(mp3, cid)[1]
-        bad = problems(rev)
+        bad = problems(rev) + ([] if rep["chosen"]["pass"] else
+                               [f"check: {i.get('word', '')} {i['detail']}" for i in rep["chosen"]["issues"]])
         json.dump(rev, open(os.path.join(d, "review.json"), "w"), ensure_ascii=False, indent=1)
-        score = len(bad) * 2 + (0 if rep["chosen"]["pass"] else 3)
+        score = len(bad) * 2
         rounds.append((score, i, mp3, bad, rep["chosen"]))
         print(f"{cid} r{i}: check={'pass' if rep['chosen']['pass'] else 'FAIL ' + str([x['type'] for x in rep['chosen']['issues']])} "
               f"cps={rep['chosen'].get('cps')} review={bad or 'ok'}", flush=True)
@@ -45,7 +47,9 @@ if __name__ == "__main__":
     ap.add_argument("ids", nargs="*")
     ap.add_argument("--rounds", type=int, default=4)
     ap.add_argument("--jobs", type=int, default=3)
+    ap.add_argument("--tries", default="4", help="takes per round, e.g. 2,1 = up to 2 takes in round 1, 1 in round 2")
     a = ap.parse_args()
+    TRIES = [int(x) for x in a.tries.split(",")]
     os.makedirs(make.OUT_DIR, exist_ok=True)
     ids = a.ids or list(make.SCRIPT)
     with cf.ThreadPoolExecutor(a.jobs) as ex:
