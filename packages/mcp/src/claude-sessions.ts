@@ -18,7 +18,7 @@ export interface OtherSessionView {
   state: string; lastPrompt: string | null; lastReply: string | null; lastTool: string | null;
 }
 
-async function runner<T>(path: string, body?: unknown): Promise<T> {
+export async function runner<T>(path: string, body?: unknown, timeoutMs = 30_000): Promise<T> {
   const base = process.env.BROWSER_RUNNER_URL;
   const token = process.env.BROWSER_RUNNER_TOKEN;
   if (!base || !token) throw new Error('BROWSER_RUNNER_URL / BROWSER_RUNNER_TOKEN are not set for the MCP server');
@@ -26,7 +26,7 @@ async function runner<T>(path: string, body?: unknown): Promise<T> {
     method: body ? 'POST' : 'GET',
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
     ...(body ? { body: JSON.stringify(body) } : {}),
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error ?? `runner ${res.status}`);

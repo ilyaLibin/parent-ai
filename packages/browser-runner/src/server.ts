@@ -6,6 +6,7 @@ import { HttpError, type Scheduler } from './scheduler.ts';
 import { FILE_RE, type Analyzer } from './analyze.ts';
 import { isStuck, nextNightStart, type DevSessions, type DevSession, type DevWhen } from './dev.ts';
 import { scanSessions, sessionMessages } from './sessions-scan.ts';
+import { VOICE_MAX_BYTES, type VoiceJobs } from './voice.ts';
 
 const PROFILE_HEADER = '# Owner details (for forms and orders)\n\n';
 
@@ -30,6 +31,8 @@ export interface ServerDeps {
   claudeProjectsDir?: string;
   /** Chrome state for GET /health (tab count, memory, uptime; no URLs). */
   chromeHealth?: () => Promise<unknown>;
+  /** Voice recordings (record.py jobs). */
+  voice?: VoiceJobs;
 }
 
 function startsAt(s: DevSession, now = Date.now()): number {
@@ -264,6 +267,17 @@ export function createServer(deps: ServerDeps): http.Server {
         if (status) throw new HttpError(status, (err as Error).message);
         throw err;
       }
+    }
+    if (path === '/voice-jobs' && method === 'POST') {
+      if (!deps.voice) throw new HttpError(404, 'not configured');
+      const body = await readJson(req, VOICE_MAX_BYTES + 10_000);
+      return send(res, 201, await deps.voice.submit(str(body.text, 'text')));
+    }
+    const vm = path.match(/^\/voice-jobs\/([^/]+)$/);
+    if (vm && method === 'GET') {
+      if (!deps.voice) throw new HttpError(404, 'not configured');
+      const wait = Number(url.searchParams.get('wait')) || 0;
+      return send(res, 200, await deps.voice.status(decodeURIComponent(vm[1]), wait));
     }
     if (path === '/viewer-links' && method === 'POST') {
       const token = store.issueViewerToken(VIEWER_TTL_MS);

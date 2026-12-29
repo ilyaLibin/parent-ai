@@ -27,6 +27,9 @@ if [ "$SERVICE" = "browser-runner" ]; then
   rsync -a --delete --exclude node_modules packages/browser-runner/ "$MAC_MINI:parent-ai-runner/"
   # Claude's workspace: update the checked-in files, keep profile, downloads, db, env and log.
   rsync -a packages/browser-runner/agent/ "$MAC_MINI:browser-agent/"
+  # Voice recordings: the engine runs next to the runner (record_voice / voice_job); its home is ~/.voice.
+  ssh "$MAC_MINI" 'mkdir -p ~/parent-ai-runner/voice && mkdir -p -m 700 ~/.voice'
+  rsync -a voiceover/tools/record.py "$MAC_MINI:parent-ai-runner/voice/record.py"
   ssh "$MAC_MINI" 'set -e
     export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH
     cd ~/parent-ai-runner && npm install --omit=dev --no-package-lock --no-audit --no-fund --silent

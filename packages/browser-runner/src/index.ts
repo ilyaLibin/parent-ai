@@ -8,6 +8,8 @@ import { Scheduler } from './scheduler.ts';
 import { processSpawner, runClaude } from './claude.ts';
 import { Analyzer } from './analyze.ts';
 import { DevSessions, lineSpawner } from './dev.ts';
+import { VoiceJobs } from './voice.ts';
+import { execFileSync } from 'node:child_process';
 import { ChromeKeeper } from './chrome.ts';
 import { Cdp } from './cdp.ts';
 import { withContextCleanup } from './contexts.ts';
@@ -63,8 +65,16 @@ const dev = new DevSessions(join(cfg.stateHome, 'dev.db'), { repo: cfg.devRepo, 
 dev.kick(); // sessions queued before a restart
 console.log(`[runner] dev sessions: up to ${cfg.devParallel} at once`);
 
+let voiceRepo: string | null = null;
+try {
+  voiceRepo = execFileSync('git', ['-C', cfg.devRepo, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: 10_000 }).trim() || null;
+} catch { /* no repo: record.py falls back to its own checkout's origin */ }
+const voice = new VoiceJobs({ tool: cfg.voiceTool, home: cfg.voiceHome, python: '/opt/homebrew/bin/python3', repoUrl: voiceRepo });
+const resumed = voice.resume();
+if (resumed.length) console.log(`[runner] voice jobs resumed: ${resumed.join(', ')}`);
+
 const server = createServer({
-  store, scheduler, token: cfg.token, viewerBase: cfg.viewerBase, analyzer, dev,
+  store, scheduler, token: cfg.token, viewerBase: cfg.viewerBase, analyzer, dev, voice,
   claudeProjectsDir: join(homedir(), '.claude', 'projects'),
   ownerProfilePath: join(cfg.agentHome, 'OWNER.md'),
   chromeHealth: () => janitor.health(),

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseParallel } from './dev.ts';
 
 /** Claude's working directory: only CLAUDE.md, .mcp.json, .claude/, bin/, downloads/. */
@@ -26,6 +27,9 @@ export interface Config {
   devDataDir: string | null;
   /** How many dev sessions run at once (DEV_PARALLEL, default 4). */
   devParallel: number;
+  /** Voice recordings: record.py and its home ($VOICE_HOME, default ~/.voice). */
+  voiceTool: string;
+  voiceHome: string;
 }
 
 /** KEY=value lines; # comments; optional quotes. */
@@ -59,6 +63,15 @@ export function loadConfig(): Config {
     stateHome,
     devRepo: env.DEV_REPO ?? join(homedir(), 'Dev', 'parent-ai'),
     devParallel: parseParallel(env.DEV_PARALLEL),
+    voiceTool: env.VOICE_TOOL ?? defaultVoiceTool(),
+    voiceHome: env.VOICE_HOME ?? join(homedir(), '.voice'),
     devDataDir: env.DEV_DATA_DIR === 'off' ? null : (env.DEV_DATA_DIR ?? join(homedir(), 'parent-ai', 'data')),
   };
+}
+
+/** record.py: next to the deployed runner (voice/record.py), else in the repo (voiceover/tools/record.py). */
+export function defaultVoiceTool(): string {
+  const deployed = fileURLToPath(new URL('../voice/record.py', import.meta.url));
+  if (existsSync(deployed)) return deployed;
+  return fileURLToPath(new URL('../../../voiceover/tools/record.py', import.meta.url));
 }
