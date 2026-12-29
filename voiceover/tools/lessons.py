@@ -25,7 +25,7 @@ OUT = os.path.join(ROOT, "voiceover", "safa", "lessons")
 FIXES = os.path.join(OUT, "fixes.json")
 USAGE = os.path.join(WORK, "usage.jsonl")
 TTS_MODEL, VOICE, CHECK_MODEL = "gemini-2.5-pro-preview-tts", "Sulafat", "gemini-3.8-flash"
-CAP = {"tts": 150, "check": 150}
+CAP = {"tts": 120, "check": 107}  # pasim: 108/97 before it, budget 12 TTS + 10 checks
 SR = 24000
 GAP, PAD = 0.30, 0.03
 LOCK = threading.Lock()
@@ -179,8 +179,21 @@ NOTES_PISUK = ("Punctuation is the lesson here: a line ending with '.' is a calm
                "comma there is no pause at all.\n")
 
 
+LESSON_NOTES = {
+    "pasim": ("This is a Bible story (Joseph and his brothers) told by a warm storyteller to 8-9 year olds. Lines about "
+              "jealousy and anger are gentle and caring, never frightening. Quotes from the Torah (after 'כָּתוּב:') are read "
+              "a little slower.\n"),
+}
+CHECK_HINTS = {
+    "pasim": ("Expected pronunciations: כְּתֹנֶת פַּסִּים = ktonet pasim, דַּבְּרוֹ לְשָׁלֹם = dabro leshalom, וַיְקַנְאוּ = "
+              "vayekan'u, אֲלוּמָּה = aluma, אֲלוּמּוֹת = alumot, מִשְׁתַּחֲווֹת = mishtachavot, מִשְׁתַּחֲוִים = mishtachavim, "
+              "הִשְׁתַּחֲווּ = hishtachavu, גַּאֲוָה = ga'ava, עֶלְבּוֹן = elbon, בְּדִידוּת = bdidut, לִמְלוֹךְ = limloch, "
+              "חִשְׁבוּ = chishvu. Biblical forms are correct as written.\n"),
+}
+
+
 def prompt(lesson, kind, lines, notes=""):
-    extra = notes + NOTES_LINES + (NOTES_WORDS if kind == "w" else "") + (NOTES_PISUK if lesson == "pisuk" else "")
+    extra = notes + LESSON_NOTES.get(lesson, "") + NOTES_LINES + (NOTES_WORDS if kind == "w" else "") + (NOTES_PISUK if lesson == "pisuk" else "")
     head = make.DIRECTION.replace("#### TRANSCRIPT\n", extra + "#### TRANSCRIPT\n")
     return head + "\n".join(t for _, t in lines)
 
@@ -224,7 +237,7 @@ PISUK_EXTRA = ("Punctuation matters here: '.' must sound like a calm statement, 
 
 def check(lesson, name, lines, wav):
     items = "\n".join(f"{i + 1}. {t}" for i, (_, t) in enumerate(lines))
-    p = CHECK.format(n=len(lines), items=items, extra=PISUK_EXTRA if lesson == "pisuk" else "",
+    p = CHECK.format(n=len(lines), items=items, extra=(PISUK_EXTRA if lesson == "pisuk" else "") + CHECK_HINTS.get(lesson, ""),
                      itype="|intonation" if lesson == "pisuk" else "")
     data = base64.b64encode(open(wav, "rb").read()).decode()
     body = {"contents": [{"parts": [{"inlineData": {"mimeType": "audio/wav", "data": data}}, {"text": p}]}],
