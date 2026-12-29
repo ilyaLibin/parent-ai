@@ -92,32 +92,35 @@ async function aesKey(priv: CryptoKey, senderRaw: Uint8Array): Promise<CryptoKey
   );
 }
 
-/** Opens one row. Throws with a short reason (never the content) when it can't. */
-export async function openRow(priv: CryptoKey, row: BoxRow): Promise<Ask> {
-  const e = b64(row.e, 65, 65);
-  const iv = b64(row.iv, 12, 12);
-  const c = b64(row.c, 17, MAX_CIPHERTEXT);
+/** Opens one sealed blob (e, iv, c) bound to `aad`; returns the parsed JSON. Throws with a short reason, never the content. */
+export async function openSealed(priv: CryptoKey, aad: string, sealed: { e: unknown; iv: unknown; c: unknown }, maxCiphertext = MAX_CIPHERTEXT): Promise<unknown> {
+  const e = b64(sealed.e, 65, 65);
+  const iv = b64(sealed.iv, 12, 12);
+  const c = b64(sealed.c, 17, maxCiphertext);
   if (!e || e[0] !== 0x04) throw new Error('bad e');
   if (!iv) throw new Error('bad iv');
   if (!c) throw new Error('bad c');
   let plain: ArrayBuffer;
   try {
     const key = await aesKey(priv, e);
-    plain = await subtle.decrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(String(row.id)), tagLength: 128 }, key, c);
+    plain = await subtle.decrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(aad), tagLength: 128 }, key, c);
   } catch {
     throw new Error('decrypt failed');
   }
-  let obj: unknown;
   try {
-    obj = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(plain));
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(plain));
   } catch {
     throw new Error('not json');
   }
-  return validateAsk(obj);
+}
+
+/** Opens one question row. Throws with a short reason (never the content) when it can't. */
+export async function openRow(priv: CryptoKey, row: BoxRow): Promise<Ask> {
+  return validateAsk(await openSealed(priv, String(row.id), row));
 }
 
 /** For tests (and documentation): what the site does for one row. */
-export async function sealRow(publicJwk: JsonWebKey, id: number, ask: unknown): Promise<BoxRow> {
+export async function sealRow(publicJwk: JsonWebKey, id: number | string, ask: unknown): Promise<BoxRow> {
   const { kty, crv, x, y } = publicJwk;
   const recipient = await subtle.importKey('jwk', { kty, crv, x, y }, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
   const eph = (await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])) as CryptoKeyPair;
@@ -133,7 +136,7 @@ export async function sealRow(publicJwk: JsonWebKey, id: number, ask: unknown): 
   const iv = webcrypto.getRandomValues(new Uint8Array(12));
   const c = await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(String(id)) }, key, new TextEncoder().encode(JSON.stringify(ask)));
   const e = await subtle.exportKey('raw', eph.publicKey);
-  return { id, e: Buffer.from(e).toString('base64'), iv: Buffer.from(iv).toString('base64'), c: Buffer.from(c).toString('base64') };
+  return { id: id as number, e: Buffer.from(e).toString('base64'), iv: Buffer.from(iv).toString('base64'), c: Buffer.from(c).toString('base64') };
 }
 
 // Control characters (newline and tab kept) and bidi overrides/isolates, which could make a message read differently.

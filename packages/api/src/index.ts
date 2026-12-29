@@ -45,6 +45,8 @@ async function main() {
   // reelbanana.com: children's questions (encrypted for this Mac's key) → Telegram, every 10 min.
   const { startReelbananaAsks } = await import('./services/reelbanana.service.js');
   startReelbananaAsks();
+  const { startReelbananaHits } = await import('./services/reelbanana.hits.js');
+  startReelbananaHits();
 }
 
 main();
