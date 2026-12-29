@@ -31,6 +31,7 @@ const OTHER_COMMANDS = [
   { command: 'summary', description: '💬 סיכום כל הקבוצות' },
   { command: 'status', description: '🩺 מצב המערכת' },
   { command: 'secmon', description: '🛡 ניטור אבטחה (מצב, השהיה)' },
+  { command: 'site', description: '📊 ביקורים ב-reelbanana (7 ימים)' },
   { command: 'groups', description: '👥 קבוצות במעקב' },
 ];
 
