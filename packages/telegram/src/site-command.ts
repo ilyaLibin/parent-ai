@@ -6,7 +6,9 @@ import { secmonOwner } from './secmon-sign.js';
 export interface SiteDeps {
   ownerChatId: string | undefined;
   fetchReport: () => Promise<string>;
-  reply: (text: string) => Promise<unknown>;
+  /** liveUrl: the dashboard's /site page for a web_app button "פתח עמוד חי" (null = no button). */
+  reply: (text: string, liveUrl: string | null) => Promise<unknown>;
+  liveUrl?: string | null;
 }
 
 /** Returns false when the command was not the owner's (nothing fetched, nothing sent). */
@@ -18,6 +20,6 @@ export async function handleSite(chatId: number | undefined, fromId: number | un
   } catch (err) {
     text = `נתוני האתר לא זמינים: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300);
   }
-  await deps.reply(text);
+  await deps.reply(text, deps.liveUrl ?? null);
   return true;
 }

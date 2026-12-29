@@ -1,5 +1,6 @@
 import { Composer } from 'grammy';
 import { handleSite } from '../site-command.js';
+import { siteUrl } from '../feed-url.js';
 
 const API_BASE = process.env.API_URL || 'http://localhost:3033';
 
@@ -17,6 +18,11 @@ siteFeature.command('site', async (ctx) => {
   await handleSite(ctx.chat.id, ctx.from?.id, {
     ownerChatId: process.env.TELEGRAM_CHAT_ID,
     fetchReport,
-    reply: (text) => ctx.reply(text, { link_preview_options: { is_disabled: true } }),
+    liveUrl: siteUrl(),
+    reply: (text, url) =>
+      ctx.reply(text, {
+        link_preview_options: { is_disabled: true },
+        ...(url ? { reply_markup: { inline_keyboard: [[{ text: 'פתח עמוד חי', web_app: { url } }]] } } : {}),
+      }),
   });
 });

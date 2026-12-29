@@ -21,8 +21,8 @@ export function Sidebar() {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
 
-  // The recipe feed (/feed) and the ideas feed (/ideas) are full-screen Telegram Mini Apps — no admin chrome.
-  if (pathname.startsWith('/feed') || pathname.startsWith('/ideas')) return null;
+  // The recipe feed (/feed), the ideas feed (/ideas) and the reelbanana numbers (/site) are full-screen Telegram Mini Apps — no admin chrome.
+  if (pathname.startsWith('/feed') || pathname.startsWith('/ideas') || pathname.startsWith('/site')) return null;
 
   return (
     <>

@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { israelDay } from '../services/reelbanana.service.js';
+import { LIVE_DAYS, liveStats } from '../services/reelbanana.live.js';
 import { addDays, isDay, lastFetchAt, refreshNow, siteReport, siteStats, updatedLine } from '../services/reelbanana.hits.js';
 
 // reelbanana.com visit counts, read-only: the MCP tool site_stats and the bot's /site. The api is not public
@@ -28,6 +29,14 @@ reelbanana.get('/reelbanana/site-report', async (c) => {
   const r = await refreshNow();
   const text = siteReport(israelDay(Date.now())) + '\n\n' + updatedLine(r.fresh, lastFetchAt());
   return c.json({ text, fresh: r.fresh, ...(r.error ? { fetchError: r.error } : {}) });
+});
+
+/** The dashboard's /site page (behind Cloudflare Access): live numbers for today, 7 or 30 days. */
+reelbanana.get('/reelbanana/live', async (c) => {
+  const days = Number(c.req.query('days'));
+  if (!(LIVE_DAYS as readonly number[]).includes(days)) return c.json({ error: 'days must be 1, 7 or 30' }, 400);
+  const r = await refreshNow();
+  return c.json(liveStats(days, r.fresh));
 });
 
 export { reelbanana };

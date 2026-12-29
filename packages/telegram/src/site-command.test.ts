@@ -6,9 +6,16 @@ const owner = '1234';
 
 test('/site from the owner chat sends the report', async () => {
   const sent: string[] = [];
-  const ok = await handleSite(1234, 1234, { ownerChatId: owner, fetchReport: async () => 'REPORT', reply: async (t) => void sent.push(t) });
+  const urls: (string | null)[] = [];
+  const ok = await handleSite(1234, 1234, {
+    ownerChatId: owner,
+    fetchReport: async () => 'REPORT',
+    liveUrl: 'https://brain.example/site',
+    reply: async (t, u) => void (sent.push(t), urls.push(u)),
+  });
   assert.equal(ok, true);
   assert.deepEqual(sent, ['REPORT']);
+  assert.deepEqual(urls, ['https://brain.example/site']);
 });
 
 test('/site from another chat (or another sender in a group) does nothing', async () => {

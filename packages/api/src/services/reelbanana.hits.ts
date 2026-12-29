@@ -27,7 +27,34 @@ db.exec(`
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (day, what, page, src)
   );
+  CREATE TABLE IF NOT EXISTS reelbanana_marks (
+    day TEXT NOT NULL,             -- Israel date YYYY-MM-DD
+    kind TEXT NOT NULL,            -- hour | land | device | play | end | secs
+    name TEXT NOT NULL,            -- hour "00".."23", country "IL" or "-", phone|tablet|computer, or a source
+    n INTEGER NOT NULL,            -- the day's total so far (replaced, never added); secs = seconds on the site
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (day, kind, name)
+  );
 `);
+
+export const MARK_KINDS = ['hour', 'land', 'device', 'play', 'end', 'secs'] as const;
+export type MarkKind = (typeof MARK_KINDS)[number];
+export interface Mark {
+  day: string;
+  kind: MarkKind;
+  name: string;
+  n: number;
+}
+export interface HereRow {
+  page: string;
+  src: string;
+  device: string;
+  land: string;
+  secs: number;
+}
+const MAX_MARKS = 20_000;
+export const MAX_HERE = 1000;
+const DEVICES = ['phone', 'tablet', 'computer'];
 
 export interface Hit {
   day: string;
@@ -72,16 +99,58 @@ export function validateHit(r: unknown): Hit | null {
   return { day: o.day, what: o.what as What, page, src, n: o.n };
 }
 
-/** The box answer → the opened hit rows (bad ones dropped, counted). Throws when the whole answer is unusable. */
-export async function openHits(key: CryptoKey, body: unknown): Promise<{ hits: Hit[]; dropped: number }> {
+const LAND = /^([A-Z]{2}|-)$/;
+const HOUR = /^([01]\d|2[0-3])$/;
+
+/** One mark of the opened blob, or null when its shape is wrong. */
+export function validateMark(r: unknown): Mark | null {
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return null;
+  const o = r as Record<string, unknown>;
+  if (!isDay(o.day) || !MARK_KINDS.includes(o.kind as MarkKind) || typeof o.name !== 'string') return null;
+  const kind = o.kind as MarkKind;
+  const name = o.name;
+  const ok =
+    kind === 'hour' ? HOUR.test(name) : kind === 'land' ? LAND.test(name) : kind === 'device' ? DEVICES.includes(name) : SRC.test(name);
+  if (!ok) return null;
+  if (typeof o.n !== 'number' || !Number.isSafeInteger(o.n) || o.n < 0 || o.n > 1e10) return null;
+  return { day: o.day, kind, name, n: o.n };
+}
+
+/** One page open right now, or null when its shape is wrong. */
+export function validateHere(r: unknown): HereRow | null {
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return null;
+  const o = r as Record<string, unknown>;
+  const page = o.page ?? '';
+  const src = o.src ?? '';
+  const device = o.device ?? '';
+  const land = o.land ?? '-';
+  if (typeof page !== 'string' || !PAGE.test(page)) return null;
+  if (typeof src !== 'string' || (src !== '' && !SRC.test(src))) return null;
+  if (typeof device !== 'string' || (device !== '' && !DEVICES.includes(device))) return null;
+  if (typeof land !== 'string' || !LAND.test(land)) return null;
+  if (typeof o.secs !== 'number' || !Number.isFinite(o.secs) || o.secs < 0 || o.secs > 1e7) return null;
+  return { page, src, device, land, secs: Math.round(o.secs) };
+}
+
+export interface OpenedBox {
+  hits: Hit[];
+  marks: Mark[];
+  here: HereRow[] | null; // null = an older answer without `here`
+  siteAt: number | null; // the site's clock, ms
+  dropped: number;
+}
+
+/** The box answer → the opened rows, marks and pages open now (bad ones dropped, counted). Throws when the whole answer is unusable. */
+export async function openHits(key: CryptoKey, body: unknown): Promise<OpenedBox> {
   if (!body || typeof body !== 'object' || !Array.isArray((body as { rows?: unknown }).rows)) throw new Error('no rows array');
   const rows = (body as { rows: unknown[] }).rows;
-  if (rows.length === 0) return { hits: [], dropped: 0 };
+  if (rows.length === 0) return { hits: [], marks: [], here: null, siteAt: null, dropped: 0 };
   const row = rows.find((r) => r && typeof r === 'object' && (r as { id?: unknown }).id === 'hits') as Record<string, unknown> | undefined;
   if (!row) throw new Error('no "hits" row');
   const inner = await openSealed(key, 'hits', { e: row.e, iv: row.iv, c: row.c }, MAX_SEALED);
   if (!inner || typeof inner !== 'object' || !Array.isArray((inner as { rows?: unknown }).rows)) throw new Error('opened: no rows array');
-  const list = (inner as { rows: unknown[] }).rows;
+  const box = inner as { rows: unknown[]; marks?: unknown; here?: unknown; at?: unknown };
+  const list = box.rows;
   if (list.length > MAX_HIT_ROWS) throw new Error(`opened: too many rows (${list.length})`);
   const hits: Hit[] = [];
   let dropped = 0;
@@ -99,7 +168,39 @@ export async function openHits(key: CryptoKey, body: unknown): Promise<{ hits: H
       hits.push(h);
     }
   }
-  return { hits, dropped };
+  const marks: Mark[] = [];
+  if (Array.isArray(box.marks)) {
+    if (box.marks.length > MAX_MARKS) throw new Error(`opened: too many marks (${box.marks.length})`);
+    const seenM = new Set<string>();
+    for (const r of box.marks) {
+      const m = validateMark(r);
+      const k = m && `${m.day}\u0000${m.kind}\u0000${m.name}`;
+      if (!m || !k || seenM.has(k)) dropped++;
+      else {
+        seenM.add(k);
+        marks.push(m);
+      }
+    }
+  } else if (box.marks !== undefined) dropped++;
+  let here: HereRow[] | null = null;
+  if (Array.isArray(box.here)) {
+    here = [];
+    for (const r of box.here.slice(0, MAX_HERE)) {
+      const h = validateHere(r);
+      if (h) here.push(h);
+      else dropped++;
+    }
+  } else if (box.here !== undefined) dropped++;
+  const siteAt = typeof box.at === 'number' && Number.isFinite(box.at) && box.at > 0 ? Math.round(box.at * 1000) : null;
+  return { hits, marks, here, siteAt, dropped };
+}
+
+export function upsertMarks(marks: Mark[], now = Date.now()): void {
+  const up = db.prepare(
+    `INSERT INTO reelbanana_marks (day, kind, name, n, updated_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (day, kind, name) DO UPDATE SET n = excluded.n, updated_at = excluded.updated_at`,
+  );
+  db.transaction(() => marks.forEach((m) => up.run(m.day, m.kind, m.name, m.n, now)))();
 }
 
 export function upsertHits(hits: Hit[], now = Date.now()): void {
@@ -140,6 +241,8 @@ export function sinceFor(nowMs: number): string {
 export interface HitsRunResult {
   since: string;
   rows: number;
+  marks?: number;
+  here?: HereRow[] | null;
   dropped: number;
   notYet?: boolean;
   error?: string;
@@ -156,11 +259,13 @@ export async function syncHits(
   try {
     const body = await (opts.fetchHits ?? fetchHits)(since, opts.timeoutMs);
     if (body === null) return { since, rows: 0, dropped: 0, notYet: true };
-    const { hits, dropped } = await openHits(key, body);
+    const { hits, marks, here, dropped } = await openHits(key, body);
     upsertHits(hits, now());
+    upsertMarks(marks, now());
     metaSet('reelbanana_hits_fetched_at', String(now()));
+    liveHere = { here: here ?? [], at: now() };
     if (dropped) log(`hits: dropped ${dropped} rows with a wrong shape`);
-    return { since, rows: hits.length, dropped };
+    return { since, rows: hits.length, marks: marks.length, here, dropped };
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
     log(`hits fetch failed (kept what we have): ${error}`);
@@ -267,16 +372,47 @@ export function updatedLine(fresh: boolean, at: number | null): string {
   return `מעודכן ל־${israelTime(at)}` + (fresh ? '' : ' (האתר לא ענה עכשיו, אלה הנתונים מאז)');
 }
 
-/** Fetch fresh (8 s) before answering; on failure answer from what is stored. */
+// The pages open right now, from the last good fetch (kept in memory only).
+let liveHere: { here: HereRow[]; at: number } | null = null;
+export const HERE_MAX_AGE = 60_000;
+export const SHARE_FOR = 8_000;
+
+/** The pages open now, if the last good fetch is younger than 60 s; else []. */
+export function hereNow(nowMs = Date.now()): HereRow[] {
+  return liveHere && nowMs - liveHere.at < HERE_MAX_AGE ? liveHere.here : [];
+}
+
+// One fetch shared by every caller; an answer younger than 8 s is reused.
+let inflight: Promise<{ fresh: boolean; error?: string }> | null = null;
+let lastTry: { at: number; result: { fresh: boolean; error?: string } } | null = null;
+
+export function resetLive(): void {
+  inflight = null;
+  lastTry = null;
+  liveHere = null;
+}
+
+/** Fetch fresh (8 s) before answering; on failure answer from what is stored. Shared among callers. */
 export async function refreshNow(
   opts: { key?: CryptoKey; fetchHits?: FetchHits; now?: () => number; log?: (m: string) => void } = {},
 ): Promise<{ fresh: boolean; error?: string }> {
-  const key = opts.key ?? (await hitsKey());
-  if (!key) return { fresh: false, error: 'no key' };
-  const r = await syncHits(key, { ...opts, timeoutMs: 8_000 });
-  if (r.error) return { fresh: false, error: r.error };
-  if (r.notYet) return { fresh: false, error: 'site not ready (503/404)' };
-  return { fresh: true };
+  const now = opts.now ?? Date.now;
+  if (inflight) return inflight;
+  if (lastTry && now() - lastTry.at < SHARE_FOR) return lastTry.result;
+  inflight = (async () => {
+    const key = opts.key ?? (await hitsKey());
+    let result: { fresh: boolean; error?: string };
+    if (!key) result = { fresh: false, error: 'no key' };
+    else {
+      const r = await syncHits(key, { ...opts, timeoutMs: 8_000 });
+      result = r.error ? { fresh: false, error: r.error } : r.notYet ? { fresh: false, error: 'site not ready (503/404)' } : { fresh: true };
+    }
+    lastTry = { at: now(), result };
+    return result;
+  })().finally(() => {
+    inflight = null;
+  });
+  return inflight;
 }
 
 // ---------- the timers
