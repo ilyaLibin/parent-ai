@@ -547,45 +547,67 @@ export class DevSessions {
   }
 }
 
-/** The real spawner: reads stdout line by line. */
-export const lineSpawner: LineSpawner = (args, env, cwd, timeoutMs, onLine) => {
-  const child = spawn('claude', args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
-  let buf = '';
-  let stderr = '';
-  let timedOut = false;
-  const kill = () => {
-    child.kill('SIGTERM');
-    setTimeout(() => child.kill('SIGKILL'), 5000).unref();
+/** After the child exits, how long to wait for its last stdout lines before the turn counts as over. */
+export const EXIT_GRACE_MS = 3000;
+
+/**
+ * A spawner that reads stdout line by line. The turn ends when the child has exited and either its
+ * output closed or EXIT_GRACE_MS passed: 'close' alone would wait for every background process the
+ * turn left behind (they inherit stdout), which kept finished sessions "working" for many minutes.
+ */
+export function makeLineSpawner(command = 'claude', graceMs = EXIT_GRACE_MS): LineSpawner {
+  return (args, env, cwd, timeoutMs, onLine) => {
+    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let buf = '';
+    let stderr = '';
+    let timedOut = false;
+    let settled = false;
+    const kill = () => {
+      child.kill('SIGTERM');
+      setTimeout(() => child.kill('SIGKILL'), 5000).unref();
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      kill();
+    }, timeoutMs);
+    child.stdout.on('data', (d) => {
+      if (settled) return;
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (line) onLine(line);
+      }
+    });
+    child.stderr.on('data', (d) => {
+      stderr = (stderr + d).slice(-4000);
+    });
+    const done = new Promise<{ code: number | null; stderr: string; timedOut: boolean }>((resolve) => {
+      const finish = (code: number | null, extra = '') => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (buf.trim()) onLine(buf.trim());
+        buf = '';
+        // Background processes may still hold the pipes; let go of them.
+        child.stdout.destroy();
+        child.stderr.destroy();
+        resolve({ code, stderr: stderr + extra, timedOut });
+      };
+      child.on('error', (err) => finish(1, `\n${err.message}`));
+      child.on('exit', (code, signal) => {
+        const c = code ?? (signal ? 128 + (signal === 'SIGKILL' ? 9 : 15) : null);
+        setTimeout(() => finish(c), graceMs).unref();
+        child.once('close', () => finish(c));
+      });
+    });
+    return { done, kill };
   };
-  const timer = setTimeout(() => {
-    timedOut = true;
-    kill();
-  }, timeoutMs);
-  child.stdout.on('data', (d) => {
-    buf += d;
-    let i;
-    while ((i = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, i).trim();
-      buf = buf.slice(i + 1);
-      if (line) onLine(line);
-    }
-  });
-  child.stderr.on('data', (d) => {
-    stderr = (stderr + d).slice(-4000);
-  });
-  const done = new Promise<{ code: number | null; stderr: string; timedOut: boolean }>((resolve) => {
-    child.on('error', (err) => {
-      clearTimeout(timer);
-      resolve({ code: 1, stderr: `${stderr}\n${err.message}`, timedOut });
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      if (buf.trim()) onLine(buf.trim());
-      resolve({ code, stderr, timedOut });
-    });
-  });
-  return { done, kill };
-};
+}
+
+/** The real spawner (claude). */
+export const lineSpawner: LineSpawner = makeLineSpawner();
 
 /** For listings: a running session with no activity for a while. */
 export function isStuck(s: DevSession, now = Date.now()): boolean {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DevSessions, devArgs, parseUsageLimit, inNightWindow, nextNightStart, fromZoned, LIMIT_MARGIN_MS, LIMIT_FALLBACK_MS, LIMIT_MAX_RESUMES, LIMIT_RESUME_PROMPT, devSystemPrompt, sessionDbFile, worktreeDir, readStreamLine, isStuck, parseParallel, mergedSessionNumbers, DEV_PARALLEL, STUCK_AFTER_MS, type LineSpawner, type Git } from './dev.ts';
+import { DevSessions, devArgs, parseUsageLimit, inNightWindow, nextNightStart, fromZoned, LIMIT_MARGIN_MS, LIMIT_FALLBACK_MS, LIMIT_MAX_RESUMES, LIMIT_RESUME_PROMPT, devSystemPrompt, sessionDbFile, worktreeDir, readStreamLine, isStuck, parseParallel, mergedSessionNumbers, makeLineSpawner, DEV_PARALLEL, STUCK_AFTER_MS, type LineSpawner, type Git } from './dev.ts';
 import { summarizeTranscript, scanSessions } from './sessions-scan.ts';
 
 const until = async (f: () => boolean) => {
@@ -432,4 +432,35 @@ test('workGone: worktree folder missing and the branch gone locally and on origi
   fail = true;
   now += 61_000;
   assert.equal(dev.workGone({ branch: 'mcp/session-8', worktree: gone }), false);
+});
+
+test('lineSpawner: the turn ends soon after claude exits, even while a background process it left holds stdout', async () => {
+  // The child prints its result line, leaves a background process holding stdout open for 20 s, and exits.
+  const script = `
+    const { spawn } = require('node:child_process');
+    const bg = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: ['ignore', 'inherit', 'inherit'], detached: true });
+    process.stderr.write('bg ' + bg.pid + '\\n');
+    bg.unref();
+    process.stdout.write(JSON.stringify({ type: 'result', result: 'done' }) + '\\n' + 'tail-without-newline');
+    process.exit(0);
+  `;
+  const lines: string[] = [];
+  const t0 = Date.now();
+  const { done } = makeLineSpawner(process.execPath, 300)(['-e', script], process.env as Record<string, string>, process.cwd(), 60_000, (l) => lines.push(l));
+  const r = await done;
+  const took = Date.now() - t0;
+  const bg = Number(/bg (\d+)/.exec(r.stderr)?.[1]);
+  if (bg) try { process.kill(bg); } catch { /* gone */ }
+  assert.equal(r.code, 0);
+  assert.ok(took < 5000, `took ${took} ms`);
+  assert.deepEqual(lines, ['{"type":"result","result":"done"}', 'tail-without-newline']);
+});
+
+test('lineSpawner: a child that closes its output normally ends at once, with every line', async () => {
+  const lines: string[] = [];
+  const t0 = Date.now();
+  const r = await makeLineSpawner(process.execPath, 10_000)(['-e', 'console.log("a"); console.log("b"); process.exitCode = 3'], process.env as Record<string, string>, process.cwd(), 60_000, (l) => lines.push(l)).done;
+  assert.equal(r.code, 3);
+  assert.deepEqual(lines, ['a', 'b']);
+  assert.ok(Date.now() - t0 < 5000);
 });
