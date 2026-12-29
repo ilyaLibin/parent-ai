@@ -1,26 +1,33 @@
 import { Hono } from 'hono';
 import { israelDay } from '../services/reelbanana.service.js';
-import { addDays, hitsKey, isDay, siteReport, siteStats, syncHits } from '../services/reelbanana.hits.js';
+import { addDays, isDay, lastFetchAt, refreshNow, siteReport, siteStats, updatedLine } from '../services/reelbanana.hits.js';
 
 // reelbanana.com visit counts, read-only: the MCP tool site_stats and the bot's /site. The api is not public
 // (LAN / containers only); the bot checks that /site comes from the owner's chat.
 const reelbanana = new Hono();
 
-reelbanana.get('/reelbanana/stats', (c) => {
+reelbanana.get('/reelbanana/stats', async (c) => {
   const today = israelDay(Date.now());
   const until = c.req.query('until') || today;
   const since = c.req.query('since') || addDays(until, -13);
   if (!isDay(since) || !isDay(until)) return c.json({ error: 'since/until must be YYYY-MM-DD' }, 400);
   if (since > until) return c.json({ error: 'since is after until' }, 400);
   if (addDays(since, 400) < until) return c.json({ error: 'at most 400 days' }, 400);
-  return c.json(siteStats(since, until));
+  const r = await refreshNow();
+  const stats = siteStats(since, until);
+  return c.json({
+    fresh: r.fresh,
+    ...(r.error ? { fetchError: r.error } : {}),
+    updatedAtIsrael: stats.updatedAt ? new Date(stats.updatedAt).toLocaleString('sv-SE', { timeZone: 'Asia/Jerusalem' }) : null,
+    ...stats,
+  });
 });
 
-/** The weekly report's text for the last 7 days (today included), after a fresh fetch when possible. */
+/** /site: the last 7 days (today included), fetched fresh first (8 s; else from what is stored), with the update time. */
 reelbanana.get('/reelbanana/site-report', async (c) => {
-  const key = await hitsKey();
-  if (key) await syncHits(key);
-  return c.json({ text: siteReport(israelDay(Date.now())) });
+  const r = await refreshNow();
+  const text = siteReport(israelDay(Date.now())) + '\n\n' + updatedLine(r.fresh, lastFetchAt());
+  return c.json({ text, fresh: r.fresh, ...(r.error ? { fetchError: r.error } : {}) });
 });
 
 export { reelbanana };
