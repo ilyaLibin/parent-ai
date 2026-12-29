@@ -41,6 +41,10 @@ async function main() {
 
   const { startSecmonDeadman } = await import('./services/secmon.service.js');
   startSecmonDeadman();
+
+  // reelbanana.com: children's questions (encrypted for this Mac's key) → Telegram, every 10 min.
+  const { startReelbananaAsks } = await import('./services/reelbanana.service.js');
+  startReelbananaAsks();
 }
 
 main();
