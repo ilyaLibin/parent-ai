@@ -16,7 +16,7 @@ function speech(lines: string[]): Buffer {
   const parts: number[] = new Array(Math.round(0.3 * SR)).fill(0);
   lines.forEach((t, k) => {
     const chars = t.replace(/[֑-ׇ]/g, '').replace('…', ' ').trim().replace(/\s+/g, ' ').length;
-    const n = Math.round((chars / 8) * SR);
+    const n = Math.round((chars / 10) * SR); // 10 chars/s = the default pace
     for (let i = 0; i < n; i++) parts.push(Math.round(8000 * Math.sin((2 * Math.PI * 220 * i) / SR)));
     for (let i = 0; i < Math.round((k < lines.length - 1 ? 0.8 : 0.3) * SR); i++) parts.push(0);
   });

@@ -31,7 +31,7 @@ export function registerVoiceTools(server: McpServer): void {
       title: 'Record a story or lesson with the Hebrew voice',
       description:
         'Records Hebrew text with the Gemini storyteller voice on the Mac mini and returns at once; the recording goes on by itself. ' +
-        '`text` is the job as JSON: {"name":"bor","style":"story"|"lesson","say":"how to say hard words","parts":[{"id":"T1","direction":"how to read it","lines":[{"id":"a.0","text":"..."}]}]} (also optional voice, model, takes). ' +
+        '`text` is the job as JSON: {"name":"bor","style":"tale"|"story"|"lesson","pace":10,"say":"how to say hard words","parts":[{"id":"T1","direction":"how to read it","lines":[{"id":"a.0","text":"..."}]}]} (also optional voice, model, takes). ' +
         'Sending the same name and text again just continues it; with changed text only the changed parts are recorded again. ' +
         'Follow it with voice_job; the mp3 and line times end up on the git branch `voice`, under voice/<name>/.',
       inputSchema: { text: z.string().min(2).describe('The job JSON, as a string') },

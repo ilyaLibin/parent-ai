@@ -25,7 +25,7 @@ import record  # noqa: E402
 SR = 24000
 
 
-def speech(lines, pace=8.0, pause=0.8, first_pause=None):
+def speech(lines, pace=10.0, pause=0.8, first_pause=None):
     """A tone burst per line (as long as its characters at `pace` chars/s), `pause` s of silence between them."""
     pcm = [0] * int(0.3 * SR)
     for k, t in enumerate(lines):
@@ -79,7 +79,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply({"candidates": [{"content": {"parts": []}, "finishReason": "OTHER"}]})
         if b == "slow":
             time.sleep(2.5); b = "good"
-        pace = 12.0 if (b == "fastpace" and "were read too fast" not in text) or b == "fastslowtoo" else 8.0
+        if b == "fastpace":  # 12 chars/s unless asked to tell it slower
+            pace = 10.0 if "were a little too fast" in text else 12.0
+        elif b == "slowpace":  # 7.5 chars/s unless asked to tell it faster
+            pace = 10.0 if "were a little too slow" in text else 7.5
+        elif b == "fastslowtoo":
+            pace = 12.0
+        elif b == "pace9":
+            pace = 9.0
+        else:
+            pace = 10.0
         audio = speech(lines * 12 if b == "runaway" else lines, pace=pace, pause=0.2 if b == "fast" else 0.8,
                        first_pause=6.0 if b == "longgap" else None)
         self.reply({"candidates": [{"content": {"parts": [{"inlineData": {
@@ -239,25 +248,45 @@ class RecordTest(unittest.TestCase):
     def test_too_fast_takes_get_one_slower_take(self):
         self.fake.behave = lambda first, n: "fastpace"
         code, st = self.run_job(job("fastp", parts=1, takes=2))
-        sends = self.tts_sends("fastp")
-        self.assertEqual(len(sends), 3)
-        meta = json.load(open(st["files"]["json"]))
-        tk = meta["takes"]["T1"]
-        self.assertEqual(tk["take"], "T1c")
-        self.assertTrue(tk.get("slow"))
-        self.assertLess(tk["cps"], 9)
+        self.assertEqual(len(self.tts_sends("fastp")), 3)
+        tk = json.load(open(st["files"]["json"]))["takes"]["T1"]
+        self.assertEqual((tk["take"], tk.get("nudge")), ("T1c", "slower"))
+        self.assertAlmostEqual(tk["cps"], 10, delta=0.5)
         self.assertEqual(len(tk["other"]), 2)
         self.assertEqual(st["parts"][0]["state"], "good")
-        # only once: a slow take that is still fast is not followed by another
+        # only once: a nudged take that is still fast is not followed by another
         self.fake.count.clear()
         self.fake.behave = lambda first, n: "fastpace" if n == 1 else ("fastslowtoo" if n == 2 else "good")
         code, st = self.run_job(job("fastq", parts=1, takes=1))
         self.assertEqual(len(self.tts_sends("fastq")), 2)
 
-    def test_slow_line_only_in_the_slow_prompt(self):
+    def test_too_slow_takes_get_one_faster_take_and_the_job_pace_counts(self):
+        self.fake.behave = lambda first, n: "slowpace"
+        code, st = self.run_job(job("slowp", parts=1, takes=2))
+        self.assertEqual(len(self.tts_sends("slowp")), 3)
+        tk = json.load(open(st["files"]["json"]))["takes"]["T1"]
+        self.assertEqual((tk["take"], tk.get("nudge")), ("T1c", "faster"))
+        # pace 8: the same 7.5 chars/s takes are fine, nothing more is sent
+        self.fake.count.clear()
+        j = job("slowok", parts=1, takes=2); j["pace"] = 8
+        code, st = self.run_job(j)
+        self.assertEqual(len(self.tts_sends("slowok")), 2)
+
+    def test_choice_nearest_the_pace(self):
+        # take a at 9 chars/s, take b at 12: within the band of pace 10 together (no nudge); a is nearer
+        self.fake.behave = lambda first, n: "pace9" if n == 1 else "fastslowtoo"
+        code, st = self.run_job(job("near", parts=1, takes=2))
+        self.assertEqual(len(self.tts_sends("near")), 2)
+        self.assertEqual(json.load(open(st["files"]["json"]))["takes"]["T1"]["take"], "T1a")
+        self.assertEqual(record.rank({"segs": [[0, 1]], "check": {"items": [{}]}, "cps": 11.5, "pauses": []}, 1, 12)[-1] <
+                         record.rank({"segs": [[0, 1]], "check": {"items": [{}]}, "cps": 9.5, "pauses": []}, 1, 12)[-1], True)
+
+    def test_nudge_lines_only_in_nudged_prompts(self):
         j = record.parse_job(json.dumps(job("sl")))
-        self.assertNotIn("were read too fast", record.prompt(j, j["parts"][0]))
-        self.assertIn("were read too fast", record.prompt(j, j["parts"][0], slow=True))
+        base = record.prompt(j, j["parts"][0])
+        self.assertNotIn("were a little too", base)
+        self.assertIn("were a little too fast", record.prompt(j, j["parts"][0], "slower"))
+        self.assertIn("were a little too slow", record.prompt(j, j["parts"][0], "faster"))
 
     def test_restart_keeps_takes_and_changed_parts_only(self):
         j = job("again")
@@ -304,6 +333,11 @@ class RecordTest(unittest.TestCase):
 
     def test_prompts(self):
         j = record.parse_job(json.dumps(job("p")))
+        self.assertEqual((j["style"], j["pace"]), ("tale", 10))
+        s = record.prompt(j, j["parts"][0])
+        self.assertIn("not reading from a page", s); self.assertIn("This part: calm.", s)
+        self.assertNotIn("bedtime", s); self.assertNotIn("a bit more playful", s)
+        j["style"] = "story"
         s = record.prompt(j, j["parts"][0])
         self.assertIn("at bedtime", s); self.assertNotIn("playful", s); self.assertIn("This part: calm.", s)
         j["style"] = "lesson"

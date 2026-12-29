@@ -41,10 +41,15 @@ TAKE_GAP = 0.7  # + 0.05 s edge pad on each side = 0.8 s from the last voice of 
 MIN_PAUSE = 0.35
 LONG_PAUSE = 4.0  # a silence between lines longer than this costs a lot when a take is chosen
 LONG_KEEP = 1.5  # ... and if such a take is used all the same, the silence is shortened to this in the mp3
-FAST_CPS = 10.5  # every good take of a part faster than this: one more take asked to read slower
-SLOW_LINE = ("Pace: the earlier takes of this part were read too fast. Read it clearly slower, calm and unhurried, "
-             "about 8 characters a second, with calm pauses between the sentences.\n")
-DEFAULTS = {"voice": "Sulafat", "model": "gemini-2.5-pro-preview-tts", "style": "story", "say": "", "takes": 2}
+PACE_BAND = 1.3  # every good take of a part further than this from the job's pace: one more take, nudged
+NUDGE_LINES = {
+    "faster": ("Pace: the earlier takes of this part were a little too slow. Tell it a little faster: natural speaking "
+               "speed, the words inside a sentence flowing together. Keep the pauses between the sentences as they are.\n"),
+    "slower": ("Pace: the earlier takes of this part were a little too fast. Tell it a little slower and calmer. Keep the "
+               "pauses between the sentences as they are.\n"),
+}
+DEFAULTS = {"voice": "Sulafat", "model": "gemini-2.5-pro-preview-tts", "style": "tale", "say": "", "takes": 2, "pace": 10}
+STYLES = ("tale", "story", "lesson")
 RATE_FALLBACK = 0.17  # s per character of a good request (session 29: 0.11-0.19)
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 
@@ -74,7 +79,7 @@ def parse_job(text):
         raise JobError(f"not JSON: {e}")
     if not isinstance(j, dict):
         raise JobError("the job must be a JSON object")
-    unknown = set(j) - {"name", "voice", "model", "style", "say", "takes", "parts"}
+    unknown = set(j) - {"name", "voice", "model", "style", "say", "takes", "pace", "parts"}
     if unknown:
         raise JobError(f"unknown fields: {', '.join(sorted(unknown))}")
     job = {**DEFAULTS, **{k: v for k, v in j.items() if v is not None}}
@@ -84,8 +89,10 @@ def parse_job(text):
         raise JobError("voice: a Gemini voice name such as Sulafat")
     if not isinstance(job["model"], str) or not re.fullmatch(r"gemini-[a-z0-9.-]{2,60}", job["model"]):
         raise JobError("model: a Gemini TTS model id")
-    if job["style"] not in ("story", "lesson"):
-        raise JobError('style: "story" or "lesson"')
+    if job["style"] not in STYLES:
+        raise JobError('style: "tale" (default), "story" or "lesson"')
+    if isinstance(job["pace"], bool) or not isinstance(job["pace"], (int, float)) or not 5 <= job["pace"] <= 16:
+        raise JobError("pace: characters per second inside the sentences, 5 to 16 (default 10)")
     if not isinstance(job["say"], str) or len(job["say"]) > 3000:
         raise JobError("say: free text, at most 3000 characters")
     if not isinstance(job["takes"], int) or isinstance(job["takes"], bool) or not 1 <= job["takes"] <= 4:
@@ -157,6 +164,21 @@ STORY_NOTES = ("Storytelling: calm, close and warm, like a parent sitting at the
                "the same: longer where this part asks for it. Every new line of the transcript starts after a pause. '…' marks "
                "a long breath, a silence of a second or more. Never read '…', the line breaks or these notes aloud.\n"
                "Quotes from the Torah (after 'כָּתוּב:') are read a little slower.\n")
+# style "tale": told, not read: one warm woman to one child next to her, at a natural speaking speed (Dec 30 2026:
+# the "story" takes came out ~8.3 chars/s and sounded read aloud from a page).
+TALE_HEAD = ("# AUDIO PROFILE: Storyteller for kids\n"
+             "## THE SCENE\nA cozy room in the evening. A warm woman sits next to one child and tells them a story from the "
+             "Bible in natural Israeli Hebrew. She is not reading from a page: she knows the story and tells it in her own "
+             "words to the child beside her.\n"
+             "### DIRECTOR'S NOTES\nStyle: warm, close and curious, like telling a story to your own child, with a smile in "
+             "the voice where it fits.\n")
+TALE_NOTES = ("Telling: a natural, lively speaking speed. The words inside a sentence flow together, with small changes of "
+              "speed and melody, as in real speech. No slow, solemn or stretched reading, no sing-song, no playful cartoon "
+              "voice.\n"
+              "Pauses: between sentences she really stops and lets the child look: about a second, longer where this part "
+              "asks for it. Every new line of the transcript starts after such a pause. '…' marks a long breath, a silence "
+              "of a second or more. Never read '…', the line breaks or these notes aloud.\n"
+              "Quotes from the Torah (after 'כָּתוּב:') a little more carefully, still told, not recited.\n")
 LESSON_HEAD = ("# AUDIO PROFILE: Storyteller for kids\n"
                "## THE SCENE\nA cozy room. A warm, lively, smiling storyteller tells curious 8-year-olds "
                "an amazing science story in natural Israeli Hebrew.\n"
@@ -168,11 +190,13 @@ LESSON_NOTES = ("Pace: medium-slow, short pauses between sentences.\n"
 TAIL = "Pronunciation: follow the nikud exactly.\n#### TRANSCRIPT\n"
 
 
-def prompt(job, part, slow=False):
-    """style story = the pasim T1d prompt (tanach.py on mcp/session-29); style lesson = the shoresh/today prompt.
-    slow: a retake of a part whose takes were all too fast."""
-    this = (f"This part: {part['direction']}.\n" if part["direction"] else "") + (SLOW_LINE if slow else "")
-    if job["style"] == "story":
+def prompt(job, part, nudge=None):
+    """style tale (default) = told to one child; story = the pasim T1d prompt (tanach.py on mcp/session-29);
+    lesson = the shoresh/today prompt. nudge "faster"/"slower": a retake of a part whose good takes all missed the pace."""
+    this = (f"This part: {part['direction']}.\n" if part["direction"] else "") + NUDGE_LINES.get(nudge or "", "")
+    if job["style"] == "tale":
+        head = TALE_HEAD + TALE_NOTES + this + TAIL
+    elif job["style"] == "story":
         head = STORY_HEAD + STORY_NOTES + this + TAIL
     else:
         head = LESSON_HEAD + LESSON_NOTES + this + TAIL
@@ -341,12 +365,12 @@ def pcm_from_response(raw, mime):
     return pcm, rate
 
 
-def tts_body(job, part, cap_tokens=True, slow=False):
+def tts_body(job, part, cap_tokens=True, nudge=None):
     gc = {"responseModalities": ["AUDIO"],
           "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": job["voice"]}}}}
     if cap_tokens:  # ~25 audio tokens a second: a runaway answer stops at 3x the expected length instead of running on
         gc["maxOutputTokens"] = int(expected(part["lines"]) * 3 * 25) + 300
-    return {"contents": [{"parts": [{"text": prompt(job, part, slow)}]}], "generationConfig": gc}
+    return {"contents": [{"parts": [{"text": prompt(job, part, nudge)}]}], "generationConfig": gc}
 
 
 # ---------------------------------------------------------------- audio analysis (from tanach.py, mcp/session-29)
@@ -537,10 +561,10 @@ def liveliness(rep):
     return min(statistics.mean(ps), 1.4) + s
 
 
-def pace_score(cps):
+def pace_score(cps, target):
     if cps is None:
         return -5
-    return -abs(cps - 8) / 1.5 - (2 if cps > 10 else 0)
+    return -abs(cps - target) / 1.5
 
 
 def long_pauses(rep):
@@ -552,11 +576,12 @@ def is_good(rep, n_lines):
             and not long_pauses(rep))
 
 
-def rank(rep, n_lines):
-    """Smaller is better: words first, then no silence over LONG_PAUSE, no pause under MIN_PAUSE, then pace, then lively pauses."""
+def rank(rep, n_lines, target=DEFAULTS["pace"]):
+    """Smaller is better: words first, then no silence over LONG_PAUSE, no pause under MIN_PAUSE, then pace nearest the
+    job's, then lively pauses."""
     short = 1 if min(rep.get("pauses") or [9]) < MIN_PAUSE else 0
     return (0 if rep.get("segs") else 1, errors(rep, n_lines), len(long_pauses(rep)), short,
-            -(pace_score(rep.get("cps")) + 0.5 * liveliness(rep)))
+            -(pace_score(rep.get("cps"), target) + 0.5 * liveliness(rep)))
 
 
 def problems(rep, n_lines):
@@ -648,8 +673,8 @@ class Send:
 
 
 class Take:
-    def __init__(self, part, letter, slow=False):
-        self.part, self.letter, self.slow = part, letter, slow
+    def __init__(self, part, letter, nudge=None):
+        self.part, self.letter, self.nudge = part, letter, nudge
         self.name = f"{part.id}{letter}"
         self.sends = []
         self.state = "new"  # new, sent, again, checking, done, failed, dropped
@@ -679,7 +704,8 @@ class Part:
         self.first_send = None
         self.good_at = None
         self.warnings = []
-        self.slow_blocked = False
+        self.nudge_blocked = False
+        self.pace = job.get("pace", DEFAULTS["pace"])
 
     def good(self):
         return [t for t in self.takes if t.state == "done" and t.rep and is_good(t.rep, len(self.p["lines"]))]
@@ -690,14 +716,21 @@ class Part:
     def active(self):
         return [t for t in self.takes if t.state in ("new", "sent", "again", "checking")]
 
-    def wants_slow(self):
-        """Every good take is too fast for a calm story, nothing is on its way, and no slower take was asked yet."""
+    def wants_nudge(self):
+        """"faster"/"slower" when every good take is more than PACE_BAND off the job's pace, nothing is on its way and no
+        nudged take was asked yet; else None."""
         g = self.good()
-        return (bool(g) and not self.active() and not self.slow_blocked and not any(t.slow for t in self.takes)
-                and all((t.rep.get("cps") or 0) > FAST_CPS for t in g))
+        if not g or self.active() or self.nudge_blocked or any(t.nudge for t in self.takes):
+            return None
+        cps = [t.rep.get("cps") or 0 for t in g]
+        if all(c > self.pace + PACE_BAND for c in cps):
+            return "slower"
+        if all(c < self.pace - PACE_BAND for c in cps):
+            return "faster"
+        return None
 
     def satisfied(self):
-        return bool(self.good()) and not self.wants_slow() and not any(t.slow for t in self.active())
+        return bool(self.good()) and not self.wants_nudge() and not any(t.nudge for t in self.active())
 
 
 class Run:
@@ -741,7 +774,10 @@ class Run:
             os.makedirs(part.dir, exist_ok=True)
             letters = sorted({f[0] for f in os.listdir(part.dir) if re.fullmatch(r"[a-z]\.wav", f)})
             for l in letters:
-                t = Take(part, l, slow=os.path.exists(os.path.join(part.dir, f"{l}.slow")))
+                nudge = next((n for n in ("faster", "slower") if os.path.exists(os.path.join(part.dir, f"{l}.{n}"))), None)
+                if not nudge and os.path.exists(os.path.join(part.dir, f"{l}.slow")):
+                    nudge = "slower"
+                t = Take(part, l, nudge)
                 part.takes.append(t)
                 if os.path.exists(t.info):
                     t.rep = json.load(open(t.info)); t.state = "done"
@@ -775,7 +811,7 @@ class Run:
         part.first_send = part.first_send or s.start
         self.counter["tts"] += 1
         self.log(f"{take.name}: send {len(take.sends)}{' (beside a slow one)' if hedge else ''}, hedge {hedge_s:.0f}s")
-        body = tts_body(self.job, part.p, self.cap_tokens, take.slow)
+        body = tts_body(self.job, part.p, self.cap_tokens, take.nudge)
         threading.Thread(target=self._tts_thread, args=(s, body, 3 * hedge_s + 5), daemon=True).start()
         return None
 
@@ -866,7 +902,7 @@ class Run:
         lines = part.p["lines"]
         items = "\n".join(f"{i + 1}. {l['text']}" for i, l in enumerate(lines))
         say = f" Expected pronunciations: {self.job['say']}." if self.job["say"].strip() else ""
-        p = CHECK.format(what="story" if self.job["style"] == "story" else "lesson", n=len(lines), items=items, say=say)
+        p = CHECK.format(what="lesson" if self.job["style"] == "lesson" else "story", n=len(lines), items=items, say=say)
         data = base64.b64encode(open(take.wav, "rb").read()).decode()
         body = {"contents": [{"parts": [{"inlineData": {"mimeType": "audio/wav", "data": data}}, {"text": p}]}],
                 "generationConfig": {"responseMimeType": "application/json", "responseSchema": CHECK_SCHEMA, "temperature": 0}}
@@ -910,8 +946,8 @@ class Run:
             with wave.open(take.wav) as w:
                 rep["dur"] = round(w.getnframes() / SR, 2)
             rep["take"] = take.name
-            if take.slow:
-                rep["slow"] = True
+            if take.nudge:
+                rep["nudge"] = take.nudge
             json.dump(rep, open(take.info + ".tmp", "w"), ensure_ascii=False, indent=1)
             os.replace(take.info + ".tmp", take.info)
             self.events.put(("checked", take, rep))
@@ -985,14 +1021,16 @@ class Run:
                             t = Take(part, "abcdefgh"[len(part.takes)])
                             part.takes.append(t)
                             self.log(f"{part.id}: no good take yet, recording {t.name}")
-                    elif part.wants_slow():
+                    elif part.wants_nudge():
+                        nudge = part.wants_nudge()
                         if not room:
-                            part.slow_blocked = True
+                            part.nudge_blocked = True
                             continue
-                        t = Take(part, "abcdefgh"[len(part.takes)], slow=True)
-                        open(os.path.join(part.dir, f"{t.letter}.slow"), "w").close()
+                        t = Take(part, "abcdefgh"[len(part.takes)], nudge)
+                        open(os.path.join(part.dir, f"{t.letter}.{nudge}"), "w").close()
                         part.takes.append(t)
-                        self.log(f"{part.id}: every good take over {FAST_CPS} chars/s, recording {t.name} asked to read slower")
+                        self.log(f"{part.id}: every good take more than {PACE_BAND} off pace {part.pace}, recording {t.name} "
+                                 f"asked to tell it a little {nudge}")
 
     def _cap(self, why):
         self.log(why)
@@ -1010,7 +1048,7 @@ class Run:
             if part.active():
                 return False
             room = len(part.takes) - self.job["takes"] < MAX_EXTRA_TAKES and len(part.takes) < 8 and not self.cap_hit
-            if room and (not part.good() or part.wants_slow()):
+            if room and (not part.good() or part.wants_nudge()):
                 return False
         return True
 
@@ -1028,7 +1066,7 @@ class Run:
 
     # -------- status
     def part_state(self, part):
-        if part.good() and not any(t.slow for t in part.active()):
+        if part.good() and not any(t.nudge for t in part.active()):
             return "good"
         if any(t.state == "checking" for t in part.takes):
             return "checking"
@@ -1040,7 +1078,7 @@ class Run:
 
     def part_view(self, part):
         n = len(part.p["lines"])
-        best = min(part.usable(), key=lambda t: rank(t.rep, n), default=None)
+        best = min(part.usable(), key=lambda t: rank(t.rep, n, part.pace), default=None)
         v = {"id": part.id, "state": self.part_state(part), "lines": n,
              "attempts": sum(len(t.sends) for t in part.takes), "takes": len(part.takes),
              "seconds": round((part.good_at or time.time()) - part.first_send) if part.first_send and part.good_at else None}
@@ -1140,7 +1178,7 @@ def build(run):
         if not cands:
             missing.append(part.id)
             continue
-        best = min(cands, key=lambda t: rank(t.rep, n))
+        best = min(cands, key=lambda t: rank(t.rep, n, part.pace))
         chosen[part.id] = best
         x, local, cuts = take_pcm(best.wav, best.rep)
         pieces.append((part, best, x, (local, cuts)))
@@ -1164,8 +1202,8 @@ def build(run):
                               "end": round(off + local[-1][1], 3), "ids": [l["id"] for l in part.p["lines"]],
                               "pauses": [round(local[k + 1][0] - local[k][1], 2) for k in range(len(local) - 1)],
                               "cps": best.rep["cps"], "other": [f"other/{o.name}.mp3" for o in others]}
-            if best.slow:
-                takes[part.id]["slow"] = True
+            if best.nudge:
+                takes[part.id]["nudge"] = best.nudge
             pr = [p for p in problems(best.rep, n) if not p.startswith("long pause")]
             pr += [f"silence of {g} s after line {k + 1} shortened to {LONG_KEEP} s" for k, g in cuts]
             if pr:
