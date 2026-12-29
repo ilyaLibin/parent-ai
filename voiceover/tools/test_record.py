@@ -25,10 +25,12 @@ import record  # noqa: E402
 SR = 24000
 
 
-def speech(lines, pace=8.0, pause=0.8):
+def speech(lines, pace=8.0, pause=0.8, first_pause=None):
     """A tone burst per line (as long as its characters at `pace` chars/s), `pause` s of silence between them."""
     pcm = [0] * int(0.3 * SR)
     for k, t in enumerate(lines):
+        if k == 1 and first_pause is not None:
+            pcm += [0] * int((first_pause - pause) * SR)
         n = int(record.chars(t) / pace * SR)
         pcm += [int(8000 * math.sin(2 * math.pi * 220 * i / SR) * (0.6 + 0.4 * math.sin(i / 900))) for i in range(n)]
         pcm += [0] * int((pause if k < len(lines) - 1 else 0.3) * SR)
@@ -77,7 +79,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply({"candidates": [{"content": {"parts": []}, "finishReason": "OTHER"}]})
         if b == "slow":
             time.sleep(2.5); b = "good"
-        audio = speech(lines * 12 if b == "runaway" else lines, pause=0.2 if b == "fast" else 0.8)
+        pace = 12.0 if (b == "fastpace" and "were read too fast" not in text) or b == "fastslowtoo" else 8.0
+        audio = speech(lines * 12 if b == "runaway" else lines, pace=pace, pause=0.2 if b == "fast" else 0.8,
+                       first_pause=6.0 if b == "longgap" else None)
         self.reply({"candidates": [{"content": {"parts": [{"inlineData": {
             "mimeType": "audio/L16;codec=pcm;rate=24000", "data": base64.b64encode(audio).decode()}}]}}],
             "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 300}})
@@ -207,6 +211,53 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(len(self.tts_sends("wrong")), 3)  # the job cap (1 x 1 x 3) ends the extra takes
         self.assertNotIn("T1", st.get("missing", []))  # the best flawed take is still used, with a warning
         self.assertIn("warnings", json.load(open(st["files"]["json"]))["takes"]["T1"])
+
+    def test_long_silence_loses_to_a_normal_take(self):
+        # T1a has 6 s of silence after its first line (more lively by the old score); T1b is normal
+        self.fake.behave = lambda first, n: "longgap" if n == 1 else "good"
+        code, st = self.run_job(job("gap1", parts=1, takes=2))
+        meta = json.load(open(st["files"]["json"]))
+        self.assertEqual(meta["takes"]["T1"]["take"], "T1b")
+        self.assertNotIn("warnings", meta["takes"]["T1"])
+
+    def test_long_silence_used_all_the_same_is_shortened(self):
+        self.fake.behave = lambda first, n: "longgap"
+        code, st = self.run_job(job("gap2", parts=1, takes=1))
+        self.assertEqual(len(self.tts_sends("gap2")), 3)  # not good: more takes within the job cap, all with the gap
+        meta = json.load(open(st["files"]["json"]))
+        tk = meta["takes"]["T1"]
+        t0, t1 = meta["t"]["gap21.0"], meta["t"]["gap21.1"]
+        self.assertAlmostEqual(t1[0] - t0[1], record.LONG_KEEP, delta=0.05)
+        self.assertAlmostEqual(tk["pauses"][0], record.LONG_KEEP, delta=0.05)
+        self.assertTrue(any("shortened to 1.5 s" in w for w in tk["warnings"]), tk)
+        # the lines themselves are intact: same length as recorded
+        rep = json.load(open(os.path.join(record.job_dir("gap2"), "takes", os.listdir(os.path.join(record.job_dir("gap2"), "takes"))[0], tk["take"][-1] + ".json")))
+        self.assertAlmostEqual(t1[1] - t1[0], rep["segs"][1][1] - rep["segs"][1][0], delta=0.01)
+        self.assertAlmostEqual(meta["dur"], tk["end"] + 0.05, delta=0.15)  # the mp3 is that much shorter
+        self.assertIn("long pause", record.status_text("gap2"))
+
+    def test_too_fast_takes_get_one_slower_take(self):
+        self.fake.behave = lambda first, n: "fastpace"
+        code, st = self.run_job(job("fastp", parts=1, takes=2))
+        sends = self.tts_sends("fastp")
+        self.assertEqual(len(sends), 3)
+        meta = json.load(open(st["files"]["json"]))
+        tk = meta["takes"]["T1"]
+        self.assertEqual(tk["take"], "T1c")
+        self.assertTrue(tk.get("slow"))
+        self.assertLess(tk["cps"], 9)
+        self.assertEqual(len(tk["other"]), 2)
+        self.assertEqual(st["parts"][0]["state"], "good")
+        # only once: a slow take that is still fast is not followed by another
+        self.fake.count.clear()
+        self.fake.behave = lambda first, n: "fastpace" if n == 1 else ("fastslowtoo" if n == 2 else "good")
+        code, st = self.run_job(job("fastq", parts=1, takes=1))
+        self.assertEqual(len(self.tts_sends("fastq")), 2)
+
+    def test_slow_line_only_in_the_slow_prompt(self):
+        j = record.parse_job(json.dumps(job("sl")))
+        self.assertNotIn("were read too fast", record.prompt(j, j["parts"][0]))
+        self.assertIn("were read too fast", record.prompt(j, j["parts"][0], slow=True))
 
     def test_restart_keeps_takes_and_changed_parts_only(self):
         j = job("again")

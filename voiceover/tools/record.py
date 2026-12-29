@@ -39,6 +39,11 @@ MAX_EXTRA_TAKES = 3  # takes beyond `takes` for a part whose takes all came back
 SR = 24000
 TAKE_GAP = 0.7  # + 0.05 s edge pad on each side = 0.8 s from the last voice of a part to the first of the next
 MIN_PAUSE = 0.35
+LONG_PAUSE = 4.0  # a silence between lines longer than this costs a lot when a take is chosen
+LONG_KEEP = 1.5  # ... and if such a take is used all the same, the silence is shortened to this in the mp3
+FAST_CPS = 10.5  # every good take of a part faster than this: one more take asked to read slower
+SLOW_LINE = ("Pace: the earlier takes of this part were read too fast. Read it clearly slower, calm and unhurried, "
+             "about 8 characters a second, with calm pauses between the sentences.\n")
 DEFAULTS = {"voice": "Sulafat", "model": "gemini-2.5-pro-preview-tts", "style": "story", "say": "", "takes": 2}
 RATE_FALLBACK = 0.17  # s per character of a good request (session 29: 0.11-0.19)
 TOOLS = os.path.dirname(os.path.abspath(__file__))
@@ -163,9 +168,10 @@ LESSON_NOTES = ("Pace: medium-slow, short pauses between sentences.\n"
 TAIL = "Pronunciation: follow the nikud exactly.\n#### TRANSCRIPT\n"
 
 
-def prompt(job, part):
-    """style story = the pasim T1d prompt (tanach.py on mcp/session-29); style lesson = the shoresh/today prompt."""
-    this = f"This part: {part['direction']}.\n" if part["direction"] else ""
+def prompt(job, part, slow=False):
+    """style story = the pasim T1d prompt (tanach.py on mcp/session-29); style lesson = the shoresh/today prompt.
+    slow: a retake of a part whose takes were all too fast."""
+    this = (f"This part: {part['direction']}.\n" if part["direction"] else "") + (SLOW_LINE if slow else "")
     if job["style"] == "story":
         head = STORY_HEAD + STORY_NOTES + this + TAIL
     else:
@@ -335,12 +341,12 @@ def pcm_from_response(raw, mime):
     return pcm, rate
 
 
-def tts_body(job, part, cap_tokens=True):
+def tts_body(job, part, cap_tokens=True, slow=False):
     gc = {"responseModalities": ["AUDIO"],
           "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": job["voice"]}}}}
     if cap_tokens:  # ~25 audio tokens a second: a runaway answer stops at 3x the expected length instead of running on
         gc["maxOutputTokens"] = int(expected(part["lines"]) * 3 * 25) + 300
-    return {"contents": [{"parts": [{"text": prompt(job, part)}]}], "generationConfig": gc}
+    return {"contents": [{"parts": [{"text": prompt(job, part, slow)}]}], "generationConfig": gc}
 
 
 # ---------------------------------------------------------------- audio analysis (from tanach.py, mcp/session-29)
@@ -526,7 +532,7 @@ def errors(rep, n_lines):
 
 
 def liveliness(rep):
-    ps = rep.get("pauses") or [0.8]
+    ps = [min(p, 2.5) for p in rep.get("pauses") or [0.8]]  # a lost 20 s silence is not "lively"
     s = statistics.pstdev(ps) if len(ps) > 1 else 0
     return min(statistics.mean(ps), 1.4) + s
 
@@ -537,14 +543,20 @@ def pace_score(cps):
     return -abs(cps - 8) / 1.5 - (2 if cps > 10 else 0)
 
 
+def long_pauses(rep):
+    return [(k, p) for k, p in enumerate(rep.get("pauses") or []) if p > LONG_PAUSE]
+
+
 def is_good(rep, n_lines):
-    return bool(rep.get("segs")) and errors(rep, n_lines) == 0 and min(rep.get("pauses") or [9]) >= MIN_PAUSE
+    return (bool(rep.get("segs")) and errors(rep, n_lines) == 0 and min(rep.get("pauses") or [9]) >= MIN_PAUSE
+            and not long_pauses(rep))
 
 
 def rank(rep, n_lines):
-    """Smaller is better: words first, then pace, then lively pauses."""
+    """Smaller is better: words first, then no silence over LONG_PAUSE, no pause under MIN_PAUSE, then pace, then lively pauses."""
     short = 1 if min(rep.get("pauses") or [9]) < MIN_PAUSE else 0
-    return (0 if rep.get("segs") else 1, errors(rep, n_lines), short, -(pace_score(rep.get("cps")) + 0.5 * liveliness(rep)))
+    return (0 if rep.get("segs") else 1, errors(rep, n_lines), len(long_pauses(rep)), short,
+            -(pace_score(rep.get("cps")) + 0.5 * liveliness(rep)))
 
 
 def problems(rep, n_lines):
@@ -568,6 +580,8 @@ def problems(rep, n_lines):
     ps = rep.get("pauses") or []
     if ps and min(ps) < MIN_PAUSE:
         out.append(f"pause {min(ps)} s")
+    for k, p in long_pauses(rep):
+        out.append(f"long pause {p} s after line {k + 1}")
     return out
 
 
@@ -602,12 +616,26 @@ def encode(pcm, mp3, work, target=-16.0):
     return got, len(dec) / 2 / SR
 
 
-def take_pcm(wav, voice, pad=0.05):
-    """The take from just before its first voice to just after its last (edges only; nothing inside is touched)."""
+def take_pcm(wav, rep, pad=0.05):
+    """The take from just before its first voice to just after its last. Nothing inside is touched, except a silence
+    between lines longer than LONG_PAUSE: cut in its middle down to LONG_KEEP. Returns (pcm, line times in that pcm,
+    [(line index before the silence, its old length)])."""
     x = read_wav(wav)
-    a, b = voice
-    s, e = max(0, int((a - pad) * SR)), min(len(x), int((b + pad) * SR))
-    return x[s:e], a - s / SR
+    segs = rep["segs"]
+    s, e = max(0, int((segs[0][0] - pad) * SR)), min(len(x), int((segs[-1][1] + pad) * SR))
+    y, t0 = x[s:e], s / SR
+    local = [[a - t0, b - t0] for a, b in segs]
+    cuts = []
+    for k in reversed(range(len(local) - 1)):
+        g0, g1 = local[k][1], local[k + 1][0]
+        if g1 - g0 > LONG_PAUSE:
+            c0, c1 = int((g0 + LONG_KEEP / 2) * SR), int((g1 - LONG_KEEP / 2) * SR)
+            y = y[:c0] + y[c1:]
+            d = (c1 - c0) / SR
+            for j in range(k + 1, len(local)):
+                local[j] = [local[j][0] - d, local[j][1] - d]
+            cuts.append((k, round(g1 - g0, 2)))
+    return y, [[round(a, 3), round(b, 3)] for a, b in local], sorted(cuts)
 
 
 # ---------------------------------------------------------------- the run
@@ -620,8 +648,8 @@ class Send:
 
 
 class Take:
-    def __init__(self, part, letter):
-        self.part, self.letter = part, letter
+    def __init__(self, part, letter, slow=False):
+        self.part, self.letter, self.slow = part, letter, slow
         self.name = f"{part.id}{letter}"
         self.sends = []
         self.state = "new"  # new, sent, again, checking, done, failed, dropped
@@ -651,6 +679,7 @@ class Part:
         self.first_send = None
         self.good_at = None
         self.warnings = []
+        self.slow_blocked = False
 
     def good(self):
         return [t for t in self.takes if t.state == "done" and t.rep and is_good(t.rep, len(self.p["lines"]))]
@@ -660,6 +689,15 @@ class Part:
 
     def active(self):
         return [t for t in self.takes if t.state in ("new", "sent", "again", "checking")]
+
+    def wants_slow(self):
+        """Every good take is too fast for a calm story, nothing is on its way, and no slower take was asked yet."""
+        g = self.good()
+        return (bool(g) and not self.active() and not self.slow_blocked and not any(t.slow for t in self.takes)
+                and all((t.rep.get("cps") or 0) > FAST_CPS for t in g))
+
+    def satisfied(self):
+        return bool(self.good()) and not self.wants_slow() and not any(t.slow for t in self.active())
 
 
 class Run:
@@ -703,7 +741,7 @@ class Run:
             os.makedirs(part.dir, exist_ok=True)
             letters = sorted({f[0] for f in os.listdir(part.dir) if re.fullmatch(r"[a-z]\.wav", f)})
             for l in letters:
-                t = Take(part, l)
+                t = Take(part, l, slow=os.path.exists(os.path.join(part.dir, f"{l}.slow")))
                 part.takes.append(t)
                 if os.path.exists(t.info):
                     t.rep = json.load(open(t.info)); t.state = "done"
@@ -737,7 +775,7 @@ class Run:
         part.first_send = part.first_send or s.start
         self.counter["tts"] += 1
         self.log(f"{take.name}: send {len(take.sends)}{' (beside a slow one)' if hedge else ''}, hedge {hedge_s:.0f}s")
-        body = tts_body(self.job, part.p, self.cap_tokens)
+        body = tts_body(self.job, part.p, self.cap_tokens, take.slow)
         threading.Thread(target=self._tts_thread, args=(s, body, 3 * hedge_s + 5), daemon=True).start()
         return None
 
@@ -872,6 +910,8 @@ class Run:
             with wave.open(take.wav) as w:
                 rep["dur"] = round(w.getnframes() / SR, 2)
             rep["take"] = take.name
+            if take.slow:
+                rep["slow"] = True
             json.dump(rep, open(take.info + ".tmp", "w"), ensure_ascii=False, indent=1)
             os.replace(take.info + ".tmp", take.info)
             self.events.put(("checked", take, rep))
@@ -910,7 +950,7 @@ class Run:
         # first sends and resends, then hedges
         for hedge_pass in (False, True):
             for part in self.parts:
-                if part.good() or settled:
+                if part.satisfied() or settled:
                     for t in part.takes:
                         if t.state in ("new",) or (t.state in ("sent", "again") and not t.live()):
                             t.state = "dropped"
@@ -936,13 +976,23 @@ class Run:
             # a part whose every take came back wrong gets another take
             if not hedge_pass:
                 for part in self.parts:
-                    if part.good() or part.active() or self.cap_hit:
+                    if part.active() or self.cap_hit:
                         continue
                     extra = len(part.takes) - self.job["takes"]
-                    if extra < MAX_EXTRA_TAKES and len(part.takes) < 8:
-                        t = Take(part, "abcdefgh"[len(part.takes)])
+                    room = extra < MAX_EXTRA_TAKES and len(part.takes) < 8
+                    if not part.good():
+                        if room:
+                            t = Take(part, "abcdefgh"[len(part.takes)])
+                            part.takes.append(t)
+                            self.log(f"{part.id}: no good take yet, recording {t.name}")
+                    elif part.wants_slow():
+                        if not room:
+                            part.slow_blocked = True
+                            continue
+                        t = Take(part, "abcdefgh"[len(part.takes)], slow=True)
+                        open(os.path.join(part.dir, f"{t.letter}.slow"), "w").close()
                         part.takes.append(t)
-                        self.log(f"{part.id}: no good take yet, recording {t.name}")
+                        self.log(f"{part.id}: every good take over {FAST_CPS} chars/s, recording {t.name} asked to read slower")
 
     def _cap(self, why):
         self.log(why)
@@ -955,11 +1005,12 @@ class Run:
     def settled(self):
         """Every part has a good take, or nothing more can be done for it."""
         for part in self.parts:
-            if part.good():
+            if part.satisfied():
                 continue
             if part.active():
                 return False
-            if len(part.takes) - self.job["takes"] < MAX_EXTRA_TAKES and not self.cap_hit:
+            room = len(part.takes) - self.job["takes"] < MAX_EXTRA_TAKES and len(part.takes) < 8 and not self.cap_hit
+            if room and (not part.good() or part.wants_slow()):
                 return False
         return True
 
@@ -977,7 +1028,7 @@ class Run:
 
     # -------- status
     def part_state(self, part):
-        if part.good():
+        if part.good() and not any(t.slow for t in part.active()):
             return "good"
         if any(t.state == "checking" for t in part.takes):
             return "checking"
@@ -1091,8 +1142,8 @@ def build(run):
             continue
         best = min(cands, key=lambda t: rank(t.rep, n))
         chosen[part.id] = best
-        x, lead = take_pcm(best.wav, best.rep["voice"])
-        pieces.append((part, best, x, lead))
+        x, local, cuts = take_pcm(best.wav, best.rep)
+        pieces.append((part, best, x, (local, cuts)))
     pcm, t, takes = [], {}, {}
     if pieces:
         gains = [-16.0 - lufs(x, run.work)[0] for _, _, x, _ in pieces]
@@ -1103,21 +1154,25 @@ def build(run):
             y = [max(-32768, min(32767, int(round(v * f)))) for v in x]
             if k:
                 pcm += [0] * int(TAKE_GAP * SR)
-            off = len(pcm) / SR - (best.rep["voice"][0] - lead)
-            for l, (s, e) in zip(part.p["lines"], best.rep["segs"]):
+            local, cuts = lead
+            off = len(pcm) / SR
+            for l, (s, e) in zip(part.p["lines"], local):
                 t[l["id"]] = [round(off + s, 3), round(off + e, 3)]
             others = [o for o in part.usable() if o is not best]
             n = len(part.p["lines"])
-            takes[part.id] = {"take": best.name, "start": round(off + best.rep["voice"][0], 3),
-                              "end": round(off + best.rep["voice"][1], 3), "ids": [l["id"] for l in part.p["lines"]],
-                              "pauses": best.rep["pauses"], "cps": best.rep["cps"],
-                              "other": [f"other/{o.name}.mp3" for o in others]}
-            pr = problems(best.rep, n)
+            takes[part.id] = {"take": best.name, "start": round(off + local[0][0], 3),
+                              "end": round(off + local[-1][1], 3), "ids": [l["id"] for l in part.p["lines"]],
+                              "pauses": [round(local[k + 1][0] - local[k][1], 2) for k in range(len(local) - 1)],
+                              "cps": best.rep["cps"], "other": [f"other/{o.name}.mp3" for o in others]}
+            if best.slow:
+                takes[part.id]["slow"] = True
+            pr = [p for p in problems(best.rep, n) if not p.startswith("long pause")]
+            pr += [f"silence of {g} s after line {k + 1} shortened to {LONG_KEEP} s" for k, g in cuts]
             if pr:
                 takes[part.id]["warnings"] = pr
             pcm += y
             for o in others:
-                ox, _ = take_pcm(o.wav, o.rep["voice"])
+                ox, _, _ = take_pcm(o.wav, o.rep)
                 encode(ox, os.path.join(out, "other", f"{o.name}.mp3"), run.work)
         got, dur = encode(pcm, os.path.join(out, f"{name}.mp3"), run.work)
     else:
