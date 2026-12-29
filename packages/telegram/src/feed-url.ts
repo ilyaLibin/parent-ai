@@ -26,3 +26,9 @@ export function ideasUrl(opts: { kind?: string; collectionId?: number } = {}): s
   else if (opts.kind) url.searchParams.set('kind', opts.kind);
   return url.toString();
 }
+
+// The reelbanana live numbers (dashboard /site) on the same host as the recipe feed.
+export function siteUrl(): string | null {
+  const feed = feedUrl();
+  return feed ? new URL('/site', feed).toString() : null;
+}

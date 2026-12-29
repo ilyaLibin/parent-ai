@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { feedUrl, settingsUrl, ideasUrl } from './feed-url.js';
+import { feedUrl, settingsUrl, ideasUrl, siteUrl } from './feed-url.js';
 
 function withEnv(value: string | undefined, fn: () => void) {
   const old = process.env.FEED_URL;
@@ -23,3 +23,4 @@ test('settingsUrl needs https', () => withEnv('http://brain.x/feed', () => asser
 test('ideasUrl for the kids feed', () => withEnv('https://brain.x/feed', () => assert.equal(ideasUrl({ kind: 'kids' }), 'https://brain.x/ideas?kind=kids')));
 test('ideasUrl for one collection', () => withEnv('https://brain.x/feed', () => assert.equal(ideasUrl({ collectionId: 7 }), 'https://brain.x/ideas?c=7')));
 test('ideasUrl needs https', () => withEnv('http://brain.x/feed', () => assert.equal(ideasUrl({ kind: 'kids' }), null)));
+test('siteUrl on the feed host', () => withEnv('https://brain.x/feed', () => assert.equal(siteUrl(), 'https://brain.x/site')));

@@ -32,7 +32,7 @@ test('opening the row: sealed with additional data "hits"; anything else does no
   await assert.rejects(openHits(key, wrongAad), /decrypt failed/);
   await assert.rejects(openHits(key, { rows: [{ id: 'other' }] }), /no "hits" row/);
   await assert.rejects(openHits(key, { nope: 1 }), /no rows array/);
-  assert.deepEqual(await openHits(key, { rows: [] }), { hits: [], dropped: 0 });
+  assert.deepEqual(await openHits(key, { rows: [] }), { hits: [], marks: [], here: null, siteAt: null, dropped: 0 });
 });
 
 test('bad rows are dropped, good ones kept', async () => {
