@@ -53,7 +53,8 @@ const short = (day: string) => `${Number(day.slice(8, 10))}.${Number(day.slice(5
 
 // ---------- shape checks
 
-const PAGE = /^[\p{L}\p{N}_\-./|:]{0,80}$/u;
+// A path with an optional #anchor or ?query, e.g. /why/body#food. No spaces or quotes.
+const PAGE = /^[\p{L}\p{N}_\-./|:#?=&%~+]{0,160}$/u;
 const SRC = /^[a-z0-9][a-z0-9._-]{0,79}$/;
 
 /** One row of the opened blob, or null when its shape is wrong. */
@@ -111,13 +112,13 @@ export function upsertHits(hits: Hit[], now = Date.now()): void {
 
 // ---------- fetching
 
-export type FetchHits = (since: string) => Promise<unknown | null>; // null = not there yet (503/404)
+export type FetchHits = (since: string, timeoutMs?: number) => Promise<unknown | null>; // null = not there yet (503/404)
 
-export const fetchHits: FetchHits = async (since) => {
+export const fetchHits: FetchHits = async (since, timeoutMs = 20_000) => {
   const res = await fetch(`${HITS_URL}?since=${since}`, {
     headers: { accept: 'application/json' },
     redirect: 'error',
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (res.status === 503 || res.status === 404) {
     await res.body?.cancel().catch(() => {});
@@ -145,15 +146,19 @@ export interface HitsRunResult {
 }
 
 /** One fetch. A failure keeps what is stored; the next hour tries again. */
-export async function syncHits(key: CryptoKey, opts: { fetchHits?: FetchHits; now?: () => number; log?: (m: string) => void } = {}): Promise<HitsRunResult> {
+export async function syncHits(
+  key: CryptoKey,
+  opts: { fetchHits?: FetchHits; now?: () => number; log?: (m: string) => void; timeoutMs?: number } = {},
+): Promise<HitsRunResult> {
   const now = opts.now ?? Date.now;
   const log = opts.log ?? ((m: string) => console.log(`[reelbanana] ${m}`));
   const since = sinceFor(now());
   try {
-    const body = await (opts.fetchHits ?? fetchHits)(since);
+    const body = await (opts.fetchHits ?? fetchHits)(since, opts.timeoutMs);
     if (body === null) return { since, rows: 0, dropped: 0, notYet: true };
     const { hits, dropped } = await openHits(key, body);
     upsertHits(hits, now());
+    metaSet('reelbanana_hits_fetched_at', String(now()));
     if (dropped) log(`hits: dropped ${dropped} rows with a wrong shape`);
     return { since, rows: hits.length, dropped };
   } catch (err) {
@@ -168,6 +173,7 @@ export async function syncHits(key: CryptoKey, opts: { fetchHits?: FetchHits; no
 export interface SiteStats {
   since: string;
   until: string;
+  updatedAt: number | null; // last successful fetch from the site (ms)
   totals: Record<What, number>;
   visitsByDay: { day: string; visits: number }[];
   visitsBySource: { src: string; visits: number }[];
@@ -202,6 +208,7 @@ export function siteStats(since: string, until: string): SiteStats {
   return {
     since,
     until,
+    updatedAt: lastFetchAt(),
     totals,
     visitsByDay: [...byDay].map(([day, visits]) => ({ day, visits })),
     visitsBySource: [...bySrc].map(([src, visits]) => ({ src, visits })).sort((a, b) => b.visits - a.visits || a.src.localeCompare(b.src)),
@@ -215,29 +222,61 @@ export function siteStats(since: string, until: string): SiteStats {
 
 const SRC_HE: Record<string, string> = { tiktok: 'טיקטוק', google: 'גוגל', direct: 'ישיר', whatsapp: 'וואטסאפ' };
 
-/** The 7 days ending `end` (inclusive), compared with the 7 before. */
+export function lastFetchAt(): number | null {
+  const v = metaGet('reelbanana_hits_fetched_at');
+  return v && Number.isFinite(Number(v)) ? Number(v) : null;
+}
+
+export function israelTime(ms: number): string {
+  return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(ms);
+}
+
+/** The 7 days ending `end` (inclusive), compared with the 7 before. Opens/plays are shown even with 0 visits. */
 export function siteReport(end: string): string {
   const start = addDays(end, -6);
   const cur = siteStats(start, end);
   const prev = siteStats(addDays(end, -13), addDays(end, -7));
   const range = `${short(start)}–${short(end)}`;
-  const visits = cur.totals.visit;
-  if (visits === 0) return `📊 reelbanana ${range}: אין ביקורים השבוע.`;
+  const t = cur.totals;
+  if (t.visit + t.open + t.play + t.end + t.game === 0) return `📊 reelbanana ${range}: אין ביקורים השבוע.`;
+  const lines = [`📊 reelbanana ${range}`];
+  const visits = t.visit;
   const before = prev.totals.visit;
   const diff = visits - before;
   const change = before > 0 ? `${diff >= 0 ? '+' : ''}${diff} (${diff >= 0 ? '+' : ''}${Math.round((diff / before) * 100)}%) משבוע קודם` : 'שבוע קודם: 0';
-  const lines = [`📊 reelbanana ${range}`, `ביקורים: ${visits} · ${change}`];
-  const srcs = cur.visitsBySource.slice(0, 6).map((s) => `${SRC_HE[s.src] ?? s.src} ${s.visits}`);
-  const rest = cur.visitsBySource.slice(6).reduce((a, s) => a + s.visits, 0);
-  if (rest) srcs.push(`אחר ${rest}`);
-  lines.push(`מאיפה: ${srcs.join(' · ')}`);
+  lines.push(`ביקורים: ${visits} · ${change}`);
+  if (cur.visitsBySource.length) {
+    const srcs = cur.visitsBySource.slice(0, 6).map((s) => `${SRC_HE[s.src] ?? s.src} ${s.visits}`);
+    const rest = cur.visitsBySource.slice(6).reduce((a, s) => a + s.visits, 0);
+    if (rest) srcs.push(`אחר ${rest}`);
+    lines.push(`מאיפה: ${srcs.join(' · ')}`);
+  }
+  if (t.open) lines.push(`דפים שנפתחו: ${t.open} (${cur.opensByPage.slice(0, 4).map((p) => `${p.page || '(בלי שם)'} ${p.open}`).join(' · ')})`);
   const top = cur.films.filter((f) => f.play > 0).slice(0, 3);
   if (top.length) {
     lines.push('', 'הסרטים שהכי הופעלו:');
-    top.forEach((f, i) => lines.push(`${i + 1}. ${f.page || '(בלי שם)'} — ${f.play} התחילו, ${f.end} עד הסוף`));
+    top.forEach((f, i) => lines.push(`${i + 1}. ${f.page || '(בלי שם)'} — ${f.play} התחילו, ${f.end} עד הסוף${f.game ? `, ${f.game} משחק` : ''}`));
   }
-  lines.push('', `נצפו עד הסוף: ${cur.totals.end} מתוך ${cur.totals.play} התחלות`);
+  if (t.play || t.end) lines.push('', `נצפו עד הסוף: ${t.end} מתוך ${t.play} התחלות`);
   return lines.join('\n');
+}
+
+/** "מעודכן ל־HH:MM", from the last successful fetch; says so when the fresh fetch just failed. */
+export function updatedLine(fresh: boolean, at: number | null): string {
+  if (at === null) return 'מעודכן ל־— (עוד לא התקבלו נתונים מהאתר)';
+  return `מעודכן ל־${israelTime(at)}` + (fresh ? '' : ' (האתר לא ענה עכשיו, אלה הנתונים מאז)');
+}
+
+/** Fetch fresh (8 s) before answering; on failure answer from what is stored. */
+export async function refreshNow(
+  opts: { key?: CryptoKey; fetchHits?: FetchHits; now?: () => number; log?: (m: string) => void } = {},
+): Promise<{ fresh: boolean; error?: string }> {
+  const key = opts.key ?? (await hitsKey());
+  if (!key) return { fresh: false, error: 'no key' };
+  const r = await syncHits(key, { ...opts, timeoutMs: 8_000 });
+  if (r.error) return { fresh: false, error: r.error };
+  if (r.notYet) return { fresh: false, error: 'site not ready (503/404)' };
+  return { fresh: true };
 }
 
 // ---------- the timers

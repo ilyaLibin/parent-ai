@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'crypto';
 import { db } from '@parent-ai/shared';
 import { importPrivateKey, sealRow } from './reelbanana.service.js';
-import { openHits, siteReport, siteStats, sinceFor, syncHits, validateHit, weeklyDue, type FetchHits } from './reelbanana.hits.js';
+import { lastFetchAt, openHits, refreshNow, siteReport, siteStats, sinceFor, syncHits, updatedLine, validateHit, weeklyDue, type FetchHits } from './reelbanana.hits.js';
 
 const pair = (await webcrypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])) as CryptoKeyPair;
 const pubJwk = await webcrypto.subtle.exportKey('jwk', pair.publicKey);
@@ -21,7 +21,7 @@ const all = () => db.prepare(`SELECT day, what, page, src, n FROM reelbanana_hit
 // Sunday 2027-01-10 09:15 Israel = 07:15 UTC.
 const SUNDAY = Date.parse('2027-01-10T07:15:00Z');
 
-beforeEach(() => db.exec(`DELETE FROM reelbanana_hits; DELETE FROM _meta WHERE key = 'reelbanana_hits_week'`));
+beforeEach(() => db.exec(`DELETE FROM reelbanana_hits; DELETE FROM _meta WHERE key IN ('reelbanana_hits_week', 'reelbanana_hits_fetched_at')`));
 
 test('opening the row: sealed with additional data "hits"; anything else does not open', async () => {
   const rows = [{ day: '2026-12-29', what: 'visit', page: 'why', src: 'tiktok', n: 3 }];
@@ -112,7 +112,7 @@ test('the weekly report: visits, change, sources, top 3 films, ends', async () =
       'מאיפה: טיקטוק 10 · ישיר 6 · גוגל 4 · example.org 1',
       '',
       'הסרטים שהכי הופעלו:',
-      '1. why/flour — 8 התחילו, 5 עד הסוף',
+      '1. why/flour — 8 התחילו, 5 עד הסוף, 2 משחק',
       '2. why/cats — 6 התחילו, 2 עד הסוף',
       '3. why/rain — 3 התחילו, 0 עד הסוף',
       '',
@@ -140,4 +140,56 @@ test('Sunday 09:10: sent once (after a refresh), retried when Telegram fails, ne
   assert.equal(await weeklyDue(key, { now: () => SUNDAY + 600_000, send: ok, fetchHits: f, log: quiet }), false);
   assert.deepEqual(sent, ['📊 reelbanana 3.1–9.1: אין ביקורים השבוע.']);
   assert.equal(f.calls.length, 2);
+});
+
+// What the site really sent on 29.12: no visit rows, pages with an #anchor.
+const REAL = [
+  { day: '2026-12-29', what: 'end', page: '/why/body#food', src: '', n: 1 },
+  { day: '2026-12-29', what: 'game', page: '/why/body#food', src: '', n: 1 },
+  { day: '2026-12-29', what: 'open', page: '/safa/', src: '', n: 4 },
+  { day: '2026-12-29', what: 'open', page: '/why/', src: '', n: 6 },
+  { day: '2026-12-29', what: 'open', page: '/why/body#food', src: '', n: 1 },
+  { day: '2026-12-29', what: 'play', page: '/why/body#food', src: '', n: 1 },
+];
+
+test('pages with an #anchor are kept (the rows of 29.12)', async () => {
+  const r = await syncHits(key, { fetchHits: serve(await box(REAL)), log: quiet });
+  assert.deepEqual([r.rows, r.dropped], [6, 0]);
+  assert.equal(validateHit({ ...REAL[0], page: '/why/ body' }), null);
+  assert.equal(validateHit({ ...REAL[0], page: '/why/"x"' }), null);
+});
+
+test('0 visits but opens and plays: they are shown, and today is inside the 7 days', async () => {
+  await syncHits(key, { fetchHits: serve(await box(REAL)), log: quiet });
+  assert.equal(
+    siteReport('2026-12-29'),
+    [
+      '📊 reelbanana 23.12–29.12',
+      'ביקורים: 0 · שבוע קודם: 0',
+      'דפים שנפתחו: 11 (/why/ 6 · /safa/ 4 · /why/body#food 1)',
+      '',
+      'הסרטים שהכי הופעלו:',
+      '1. /why/body#food — 1 התחילו, 1 עד הסוף, 1 משחק',
+      '',
+      'נצפו עד הסוף: 1 מתוך 1 התחלות',
+    ].join('\n'),
+  );
+});
+
+test('/site and site_stats fetch fresh first; on failure they answer from what is stored and say from when', async () => {
+  const t1 = Date.parse('2026-12-29T11:30:00Z'); // 13:30 Israel
+  const r1 = await refreshNow({ key, fetchHits: serve(await box(REAL.slice(2, 4))), now: () => t1, log: quiet });
+  assert.deepEqual(r1, { fresh: true });
+  assert.equal(lastFetchAt(), t1);
+  assert.equal(updatedLine(true, lastFetchAt()), 'מעודכן ל־13:30');
+
+  const seen: (number | undefined)[] = [];
+  const failing: FetchHits = async (_since, timeoutMs) => { seen.push(timeoutMs); throw new Error('The operation was aborted due to timeout'); };
+  const r2 = await refreshNow({ key, fetchHits: failing, now: () => t1 + 3600_000, log: quiet });
+  assert.equal(r2.fresh, false);
+  assert.deepEqual(seen, [8000]);
+  assert.equal(lastFetchAt(), t1); // still the last good one
+  assert.equal(updatedLine(false, lastFetchAt()), 'מעודכן ל־13:30 (האתר לא ענה עכשיו, אלה הנתונים מאז)');
+  assert.equal(siteStats('2026-12-29', '2026-12-29').totals.open, 10); // kept
+  assert.equal(updatedLine(false, null), 'מעודכן ל־— (עוד לא התקבלו נתונים מהאתר)');
 });
