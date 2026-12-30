@@ -15,7 +15,7 @@ const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
 const overlaps = (a: Block, b: Block) => a.date === b.date && toMin(a.time) < toMin(b.time) + b.mins && toMin(b.time) < toMin(a.time) + a.mins;
 const WEEKDAY = (d: string) => new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'long' }).format(new Date(`${d}T12:00:00Z`));
 
-function salon(opts: { holdLingersMs?: number } = {}) {
+function salon(opts: { holdLingersMs?: number; calendarFails?: boolean } = {}) {
   let now = START;
   const log: string[] = [];
   const grid: Record<string, string[]> = {
@@ -69,6 +69,7 @@ function salon(opts: { holdLingersMs?: number } = {}) {
       appointments.splice(i, 1);
     },
     addToCalendar: async (a) => { log.push(`calendar ${a.date} ${a.startTime}`); return { htmlLink: 'https://calendar/x' }; },
+    removeFromCalendar: async (a) => { if (opts.calendarFails) throw new Error('calendar down'); log.push(`uncalendar ${a.date} ${a.startTime}`); return 1; },
     now: () => now,
     sleep: async (ms) => { counts.sleep++; now += ms; },
   };
@@ -121,7 +122,7 @@ test('803–808 replay: one question (which slot), one answer, done', async () =
   const done = await t.call('confirmBarberAction', { proposalId: p.proposalId });
   assert.equal(done.success, true, JSON.stringify(done));
   assert.equal(done.kind, 'move');
-  assert.deepEqual(s.log, ['hold 2026-12-31 12:10', 'book 2026-12-31 12:10', 'calendar 2026-12-31 12:10', 'cancel 2026-12-24 12:20']);
+  assert.deepEqual(s.log, ['hold 2026-12-31 12:10', 'book 2026-12-31 12:10', 'calendar 2026-12-31 12:10', 'cancel 2026-12-24 12:20', 'uncalendar 2026-12-24 12:20']);
   assert.deepEqual(s.upcoming(), ['2026-12-31 12:10']);
 });
 
@@ -177,7 +178,7 @@ test('old 804 behaviour (separate cancellation + booking) still works and books 
   assert.equal(book.canExecuteNow, true, JSON.stringify(book));
   const done = await t.call('confirmBarberAction');
   assert.equal(done.success, true, JSON.stringify(done));
-  assert.deepEqual(s.log.filter((l) => !l.startsWith('hold') && !l.startsWith('calendar')), ['book 2026-12-31 12:10', 'cancel 2026-12-24 12:20']);
+  assert.deepEqual(s.log.filter((l) => l.startsWith('book') || l.startsWith('cancel')), ['book 2026-12-31 12:10', 'cancel 2026-12-24 12:20']);
 });
 
 test('805: "confirm" after a shown proposal — re-proposing reuses our hold and the same proposal, and executes', async () => {
@@ -434,4 +435,21 @@ test('a voice reply may confirm what was shown earlier (as before), not in the s
   const p = await t.call('proposeBarberBooking', { service: 'תספורת גבר', date: '2026-12-31', time: '12:40' });
   assert.equal(p.canExecuteNow, false);
   assert.equal((await c.say('', { voice: true }).call('confirmBarberAction')).success, true);
+});
+
+test('cancel removes our calendar event; a calendar failure is reported, the cancellation still counts', async () => {
+  const s = salon();
+  let t = s.chat().say('Cancel my haircut tomorrow at 12:20');
+  let done = await t.call('confirmBarberAction', { proposalId: (await t.call('proposeBarberCancellation', { appointmentUid: 'u24' })).proposalId });
+  assert.equal(done.success, true);
+  assert.deepEqual(done.calendarEvent, { removed: true });
+  assert.deepEqual(s.log, ['cancel 2026-12-24 12:20', 'uncalendar 2026-12-24 12:20']);
+
+  const f = salon({ calendarFails: true });
+  t = f.chat().say('Cancel my haircut tomorrow at 12:20');
+  done = await t.call('confirmBarberAction', { proposalId: (await t.call('proposeBarberCancellation', { appointmentUid: 'u24' })).proposalId });
+  assert.equal(done.success, true);
+  assert.equal(done.calendarEvent.removed, false);
+  assert.match(done.calendarEvent.error, /calendar down/);
+  assert.deepEqual(f.upcoming(), []);
 });

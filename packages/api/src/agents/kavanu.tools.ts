@@ -17,7 +17,7 @@ import {
   type KavanuService,
   type DaySlots,
 } from '../services/kavanu.service.js';
-import { createCalendarEvent as createGCalEvent } from '../services/google-calendar.service.js';
+import { createCalendarEvent as createGCalEvent, listEvents as listGCalEvents, deleteCalendarEvent as deleteGCalEvent } from '../services/google-calendar.service.js';
 import { checkConsent, type ConsentSubject, type UserWords } from './barber.consent.js';
 
 export interface ToolContext {
@@ -50,6 +50,8 @@ export interface KavanuDeps {
   bookAppointment: (employee: KavanuEmployee, service: KavanuService, date: string, time: string) => Promise<KavanuAppointment>;
   cancelAppointment: (uid: string) => Promise<void>;
   addToCalendar: (appt: KavanuAppointment, employee: KavanuEmployee, service: KavanuService) => Promise<{ htmlLink?: string | null }>;
+  /** Removes the calendar event we added for this appointment; returns how many were removed. */
+  removeFromCalendar: (appt: KavanuAppointment) => Promise<number>;
   now: () => number;
   sleep: (ms: number) => Promise<void>;
 }
@@ -72,6 +74,15 @@ const defaultDeps: KavanuDeps = {
       isAllDay: false,
     });
     return { htmlLink: ev.htmlLink };
+  },
+  removeFromCalendar: async (appt) => {
+    // Only events this code created (description marker), one-off, starting exactly then.
+    const events = await listGCalEvents({ from: appt.date, to: appt.date });
+    const ours = events.filter((e) =>
+      !e.recurring && !e.isAllDay && e.id && e.description?.startsWith('Booked via Kavanu.')
+      && e.start?.startsWith(`${appt.date}T${appt.startTime}`));
+    for (const e of ours.slice(0, 1)) await deleteGCalEvent(e.id!);
+    return Math.min(ours.length, 1);
   },
   now: () => Date.now(),
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -372,6 +383,14 @@ export function createKavanuTools(deps: KavanuDeps = defaultDeps) {
     return { appointment, calendar };
   }
 
+  async function unCalendar(appt: KavanuAppointment): Promise<{ removed: boolean; error?: string }> {
+    try {
+      return { removed: (await deps.removeFromCalendar(appt)) > 0 };
+    } catch (err) {
+      return { removed: false, error: errText(err) };
+    }
+  }
+
   async function runOne(p: Proposal): Promise<ExecResult> {
     proposals.delete(p.id);
     try {
@@ -491,7 +510,7 @@ export function createKavanuTools(deps: KavanuDeps = defaultDeps) {
                 error: `The new appointment is booked, but cancelling the old one (${old.date} ${old.startTime}) failed: ${errText(err)}. BOTH appointments exist now — tell the user clearly.`,
               };
             }
-            return { success: true, kind: 'move', ...booked, cancelled: old, note: 'The old appointment\'s Google Calendar event (if any) was not removed.' };
+            return { success: true, kind: 'move', ...booked, cancelled: old, oldCalendarEvent: await unCalendar(old) };
           },
         });
         return proposalReply(proposal, again, ctx, { held: slot.reused ? 'already held for this user' : 'held for ~7 minutes' });
@@ -519,7 +538,7 @@ export function createKavanuTools(deps: KavanuDeps = defaultDeps) {
           },
           execute: async () => {
             await deps.cancelAppointment(uid);
-            return { success: true, kind: 'cancel', cancelled: appt, note: 'The matching Google Calendar event (if any) was not removed.' };
+            return { success: true, kind: 'cancel', cancelled: appt, calendarEvent: await unCalendar(appt) };
           },
         });
         return proposalReply(proposal, again, ctx);
