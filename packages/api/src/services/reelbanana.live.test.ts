@@ -4,7 +4,7 @@ import { webcrypto } from 'crypto';
 import { db } from '@parent-ai/shared';
 import { importPrivateKey, sealRow } from './reelbanana.service.js';
 import { hereNow, openHits, refreshNow, resetLive, validateHere, validateMark, type FetchHits } from './reelbanana.hits.js';
-import { liveStats } from './reelbanana.live.js';
+import { liveStats, uniqueCounts, weekStart } from './reelbanana.live.js';
 
 const pair = (await webcrypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])) as CryptoKeyPair;
 const pubJwk = await webcrypto.subtle.exportKey('jwk', pair.publicKey);
@@ -64,7 +64,7 @@ const SAMPLE = {
 test('days=1: totals, before (yesterday), hours, sources, lands, devices, here', async () => {
   assert.deepEqual(await refreshNow({ key, fetchHits: counter(await box(SAMPLE)), now: () => NOW, log: quiet }), { fresh: true });
   const live = liveStats(1, true, NOW + 1000);
-  assert.deepEqual(Object.keys(live), ['at', 'fresh', 'here', 'since', 'until', 'totals', 'before', 'days', 'hours', 'sources', 'films', 'pages', 'lands', 'devices', 'asks']);
+  assert.deepEqual(Object.keys(live), ['at', 'fresh', 'here', 'since', 'until', 'totals', 'before', 'days', 'hours', 'sources', 'films', 'pages', 'lands', 'devices', 'asks', 'people', 'players']);
   assert.equal(live.at, NOW);
   assert.deepEqual([live.since, live.until], [TODAY, TODAY]);
   assert.deepEqual(live.totals, { open: 6, visit: 7, play: 3, end: 1, game: 0, secs: 340 });
@@ -181,4 +181,71 @@ test('bad marks and here rows are dropped, good ones kept', async () => {
   assert.deepEqual([opened.marks.length, opened.here?.length, opened.dropped], [1, 1, badMarks.length + badHere.length]);
   const many = await openHits(key, await box({ rows: [], here: new Array(1500).fill(goodHere) }));
   assert.equal(many.here?.length, 1000);
+});
+
+// ---------- unique browsers (people / players)
+
+const mark = db.prepare(`INSERT INTO reelbanana_marks (day, kind, name, n, updated_at) VALUES (?, ?, ?, ?, 0)`);
+const put = (day: string, kind: string, d: number, w: number, m: number, n: number) => {
+  mark.run(day, kind, 'day', d);
+  mark.run(day, kind, 'week', w);
+  mark.run(day, kind, 'month', m);
+  mark.run(day, kind, 'new', n);
+};
+
+test('people / players marks pass the check; unknown names do not', () => {
+  for (const kind of ['people', 'players']) for (const name of ['day', 'week', 'month', 'new']) assert.ok(validateMark({ day: TODAY, kind, name, n: 3 }), `${kind}/${name}`);
+  assert.equal(validateMark({ day: TODAY, kind: 'people', name: 'year', n: 1 }), null);
+  assert.equal(validateMark({ day: TODAY, kind: 'people', name: 'tiktok', n: 1 }), null);
+  assert.equal(validateMark({ day: TODAY, kind: 'visitors', name: 'day', n: 1 }), null);
+});
+
+test('weekStart: Sunday is the first day', () => {
+  assert.equal(weekStart('2027-01-03'), '2027-01-03'); // Sunday
+  assert.equal(weekStart('2027-01-02'), '2026-12-27'); // Saturday
+  assert.equal(weekStart('2026-12-30'), '2026-12-27'); // Wednesday
+});
+
+test('a week that crosses the month and the year; day never summed over days', () => {
+  put('2026-12-26', 'people', 9, 9, 9, 9); // Saturday: the week before
+  put('2026-12-27', 'people', 5, 5, 2, 1); // Sunday
+  put('2026-12-31', 'people', 4, 3, 3, 2);
+  put('2027-01-01', 'people', 6, 2, 6, 1); // new month and year
+  put('2027-01-02', 'people', 7, 1, 2, 3); // Saturday: today
+  assert.deepEqual(uniqueCounts('people', '2027-01-02'), { today: 7, week: 5 + 3 + 2 + 1, month: 6 + 2, fresh: 3 });
+});
+
+test('Sunday as the first day: the week is that day only', () => {
+  put('2027-01-02', 'people', 7, 1, 2, 3);
+  put('2027-01-03', 'people', 4, 4, 3, 1);
+  assert.deepEqual(uniqueCounts('people', '2027-01-03'), { today: 4, week: 4, month: 2 + 3, fresh: 1 });
+});
+
+test('no rows: zeros', () => {
+  assert.deepEqual(uniqueCounts('people', TODAY), { today: 0, week: 0, month: 0, fresh: 0 });
+  const live = liveStats(30, true, NOW);
+  assert.deepEqual([live.people, live.players], [{ today: 0, week: 0, month: 0, fresh: 0 }, { today: 0, week: 0, month: 0, fresh: 0 }]);
+});
+
+test('players are counted apart from people, and do not follow the days choice', async () => {
+  await refreshNow({
+    key,
+    fetchHits: counter(await box({ rows: [], marks: [
+      { day: TODAY, kind: 'people', name: 'day', n: 5 },
+      { day: TODAY, kind: 'people', name: 'week', n: 4 },
+      { day: TODAY, kind: 'people', name: 'month', n: 4 },
+      { day: TODAY, kind: 'people', name: 'new', n: 2 },
+      { day: TODAY, kind: 'players', name: 'day', n: 2 },
+      { day: TODAY, kind: 'players', name: 'new', n: 1 },
+    ] })),
+    now: () => NOW,
+    log: quiet,
+  });
+  put('2026-12-28', 'people', 3, 3, 3, 3); // Monday this week
+  put('2026-12-02', 'players', 6, 6, 6, 6); // earlier this month
+  const want = { people: { today: 5, week: 7, month: 7, fresh: 2 }, players: { today: 2, week: 0, month: 6, fresh: 1 } };
+  for (const d of [1, 7, 30]) {
+    const live = liveStats(d, true, NOW);
+    assert.deepEqual({ people: live.people, players: live.players }, want, `days=${d}`);
+  }
 });

@@ -29,15 +29,18 @@ db.exec(`
   );
   CREATE TABLE IF NOT EXISTS reelbanana_marks (
     day TEXT NOT NULL,             -- Israel date YYYY-MM-DD
-    kind TEXT NOT NULL,            -- hour | land | device | play | end | secs
-    name TEXT NOT NULL,            -- hour "00".."23", country "IL" or "-", phone|tablet|computer, or a source
+    kind TEXT NOT NULL,            -- hour | land | device | play | end | secs | people | players
+    name TEXT NOT NULL,            -- hour "00".."23", country "IL" or "-", phone|tablet|computer, a source, or day|week|month|new
     n INTEGER NOT NULL,            -- the day's total so far (replaced, never added); secs = seconds on the site
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (day, kind, name)
   );
 `);
 
-export const MARK_KINDS = ['hour', 'land', 'device', 'play', 'end', 'secs'] as const;
+// people / players: different browsers on reelbanana.com / games.reelbanana.com, first seen that day (day), that
+// week (week, from Sunday), that month (month) or ever (new). Never add the two kinds, or `day` over several days.
+export const MARK_KINDS = ['hour', 'land', 'device', 'play', 'end', 'secs', 'people', 'players'] as const;
+const FIRSTS = ['day', 'week', 'month', 'new'];
 export type MarkKind = (typeof MARK_KINDS)[number];
 export interface Mark {
   day: string;
@@ -110,7 +113,15 @@ export function validateMark(r: unknown): Mark | null {
   const kind = o.kind as MarkKind;
   const name = o.name;
   const ok =
-    kind === 'hour' ? HOUR.test(name) : kind === 'land' ? LAND.test(name) : kind === 'device' ? DEVICES.includes(name) : SRC.test(name);
+    kind === 'hour'
+      ? HOUR.test(name)
+      : kind === 'land'
+        ? LAND.test(name)
+        : kind === 'device'
+          ? DEVICES.includes(name)
+          : kind === 'people' || kind === 'players'
+            ? FIRSTS.includes(name)
+            : SRC.test(name);
   if (!ok) return null;
   if (typeof o.n !== 'number' || !Number.isSafeInteger(o.n) || o.n < 0 || o.n > 1e10) return null;
   return { day: o.day, kind, name, n: o.n };
