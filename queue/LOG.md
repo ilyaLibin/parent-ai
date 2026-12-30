@@ -23,3 +23,4 @@ shvatim_more · 19-shvatim_more.json · 2.7 min · T20 failed (line 4: mispronou
 nikud2 · 20-nikud2.json · 3.8 min · all good · 984/1300 today · 8ba7e082fe
 ktiv2 · 21-ktiv2.json · 5.9 min · all good · 1034/1300 today · d4599d4d45
 hafuch2 · 22-hafuch2.json · 6.3 min · T11 failed (line 2: mispronounced גִּרְרוּ) · 1082/1300 today · 6521ac71dc
+bituy2 · 23-bituy2.json · 12.0 min · T4 failed (line 1: mispronounced מֵהֶחָלָל) · 1137/1300 today · f8d6f71b0d
