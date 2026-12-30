@@ -22,7 +22,11 @@ interface Live {
   lands: { name: string; n: number }[];
   devices: { name: string; n: number }[];
   asks: number;
+  people: Unique;
+  players: Unique;
 }
+// Different browsers (not people): today, this week (from Sunday), this month, new today. Not tied to the days choice.
+interface Unique { today: number; week: number; month: number; fresh: number }
 interface MiniApp { ready: () => void; expand: () => void; setHeaderColor?: (c: string) => void; setBackgroundColor?: (c: string) => void }
 
 const EVERY = 15_000;
@@ -32,6 +36,9 @@ const DEVICE: Record<string, string> = { phone: 'טלפון', computer: 'מחש�
 const PAGES: Record<string, string> = { '/': 'דף הבית', '/why/': 'למה?', '/safa/': 'שפה', '/privacy': 'פרטיות', '/games/': 'משחקים', '/games/sup': 'Steal the flag', '/games/holmgang': 'Holmgang' };
 
 const num = (n: number) => n.toLocaleString('he-IL');
+// The site started counting different browsers on 30.12.2026: say so while the week or month shown began earlier.
+const COUNT_START = '2026-12-30';
+const weekStart = (day: string) => { const [y, m, d] = day.split('-').map(Number); const t = Date.UTC(y, m - 1, d); return new Date(t - new Date(t).getUTCDay() * 86_400_000).toISOString().slice(0, 10); };
 const pct = (a: number, b: number) => (b ? `${Math.min(100, Math.round((a / b) * 100))}%` : '–');
 const time = (s: number) => (s < 60 ? `${Math.round(s)} שנ׳` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')} דק׳`);
 const shortDay = (d: string) => `${Number(d.slice(8, 10))}.${Number(d.slice(5, 7))}`;
@@ -121,6 +128,18 @@ export function Site() {
         )}
       </section>
 
+      <section className="ppl">
+        <header><h2>מבקרים שונים</h2></header>
+        <div className="sum">
+          <div><b>{num(data.people?.today ?? 0)}</b><span>היום</span></div>
+          <div><b>{num(data.people?.week ?? 0)}</b><span>השבוע</span></div>
+          <div><b>{num(data.people?.month ?? 0)}</b><span>החודש</span></div>
+          <div><b>{num(data.people?.fresh ?? 0)}</b><span>חדשים היום</span></div>
+        </div>
+        <p className="games">במשחקים: היום {num(data.players?.today ?? 0)} · השבוע {num(data.players?.week ?? 0)} · החודש {num(data.players?.month ?? 0)} · חדשים היום {num(data.players?.fresh ?? 0)}</p>
+        {(weekStart(data.until) < COUNT_START || `${data.until.slice(0, 8)}01` < COUNT_START) && <small>נספר לפי דפדפן, מ־30.12.2026</small>}
+      </section>
+
       <div className="range" role="group" aria-label="תקופה">
         {RANGES.map(([d, label]) => <button key={d} type="button" aria-pressed={days === d} onClick={() => setDays(d)}>{label}</button>)}
       </div>
@@ -196,5 +215,6 @@ main:has(>.rb){padding:0!important}
 .rb .sum{display:grid;grid-template-columns:1fr 1fr;gap:18px 16px}.rb .sum div{display:grid;align-content:start}.rb .sum b{font-size:30px;line-height:1.1}.rb .sum span{font-size:15px}
 .rb .bars{display:flex;height:148px;align-items:stretch}.rb .bars button{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;position:relative;padding-bottom:22px;background:linear-gradient(var(--line),var(--line)) 0 calc(100% - 21px)/100% 1px no-repeat}.rb .bars i{display:block;width:calc(100% - 2px);max-width:28px;background:var(--ban);border-radius:4px 4px 0 0}.rb .bars .sel i{background:#fff6e4}.rb .bars .off{opacity:.45}.rb .bars em{position:absolute;bottom:0;font-style:normal;font-size:13px;line-height:1;color:var(--soft);white-space:nowrap}
 .rb .row{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:9px 0}.rb .row+.row{border-top:1px solid var(--line)}.rb .row .bar,.rb .row small{grid-column:1/3}.rb .bar{height:6px;border-radius:3px;background:#432852}.rb .bar i{display:block;height:100%;border-radius:3px;background:var(--ban)}
+.rb .ppl{display:grid;gap:10px}.rb .ppl header{margin-bottom:0}.rb .ppl .sum{grid-template-columns:repeat(4,1fr);gap:12px}.rb .ppl .sum b{font-size:26px}.rb .ppl .sum span{font-size:14px}.rb .games{color:var(--soft);font-size:14px}
 .rb .two{display:grid;grid-template-columns:1fr 1fr;gap:14px}.rb .line{display:flex;justify-content:space-between;gap:12px;padding:6px 0}.rb .line+.line{border-top:1px solid var(--line)}.rb .line span{overflow-wrap:anywhere}.rb footer{text-align:center}
 `;

@@ -23,6 +23,16 @@ export interface Live {
   lands: { name: string; n: number }[];
   devices: { name: string; n: number }[];
   asks: number;
+  people: Unique;
+  players: Unique;
+}
+
+/** Different browsers: today, this week (from Sunday), this calendar month, new today. */
+export interface Unique {
+  today: number;
+  week: number;
+  month: number;
+  fresh: number;
 }
 
 const byN = (a: { n: number; name: string }, b: { n: number; name: string }) => b.n - a.n || a.name.localeCompare(b.name);
@@ -42,6 +52,24 @@ function asksIn(since: string, until: string): number {
     const d = israelDay(Date.parse(r.at.replace(' ', 'T') + 'Z'));
     return d >= since && d <= until;
   }).length;
+}
+
+/** Sunday of the (Israel) week that holds `day`. */
+export function weekStart(day: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  return addDays(day, -new Date(Date.UTC(y, m - 1, d)).getUTCDay());
+}
+
+/** Unique browsers of one kind, read from the stored marks with their own ranges (not the page's days choice). */
+export function uniqueCounts(kind: 'people' | 'players', today: string): Unique {
+  const one = (name: string, since: string) =>
+    (db.prepare(`SELECT COALESCE(SUM(n), 0) AS n FROM reelbanana_marks WHERE kind = ? AND name = ? AND day >= ? AND day <= ?`).get(kind, name, since, today) as { n: number }).n;
+  return {
+    today: one('day', today),
+    week: one('week', weekStart(today)),
+    month: one('month', `${today.slice(0, 8)}01`),
+    fresh: one('new', today),
+  };
 }
 
 export function liveStats(days: number, fresh: boolean, nowMs = Date.now()): Live {
@@ -78,5 +106,7 @@ export function liveStats(days: number, fresh: boolean, nowMs = Date.now()): Liv
     lands: marksSum(since, until, 'land').sort(byN),
     devices: marksSum(since, until, 'device').sort(byN),
     asks: asksIn(since, until),
+    people: uniqueCounts('people', until),
+    players: uniqueCounts('players', until),
   };
 }
