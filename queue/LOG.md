@@ -7,3 +7,4 @@ shvatim · 07-shvatim.json · 37.6 min · all good · 383/1300 today · 53a7b578
 bricha · 08-bricha.json · 23.9 min · all good · 448/1300 today · cc41534609
 maavak · 09-maavak.json · 5.1 min · all good · 484/1300 today · 9aad8e324b
 esav · 10-esav.json · 4.9 min · T7 failed (line 1: mispronounced גִּרְרוּ) · 524/1300 today · 0130a9289e
+binyamin · 11-binyamin.json · 5.0 min · all good · 567/1300 today · 624e0a39a6
