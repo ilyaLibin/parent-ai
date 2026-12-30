@@ -4,6 +4,7 @@ import { webcrypto } from 'crypto';
 import { db } from '@parent-ai/shared';
 import {
   formatSingle,
+  formatSummary,
   importPrivateKey,
   openRow,
   parseBox,
@@ -216,4 +217,44 @@ test('words are only text: stored as given (as a SQL parameter), sent plain', as
   assert.equal(stored()[0].words, evil);
   assert.equal(o.sent[0].split('\n')[2], evil);
   assert.equal(formatSingle({ id: 1, ...validateAsk({ ...ask(1), words: evil }) }).includes(evil), true);
+});
+
+test('lev and tanach: their own headings, the story shown for a mistake and a comment', async () => {
+  const at = '2026-12-29 07:00:00';
+  const one = (page: string, kind: string, lesson = '') => formatSingle({ id: 9, ...validateAsk({ at, page, kind, lesson, words: 'מילים' }) }).split('\n');
+  assert.deepEqual(one('lev', 'mistake', 'הכעס של דני').slice(0, 2), ['🔎 דיווח על טעות ברגשות', 'סיפור: הכעס של דני']);
+  assert.deepEqual(one('lev', 'comment', 'הכעס של דני').slice(0, 2), ['💬 תגובה על רגשות', 'סיפור: הכעס של דני']);
+  assert.deepEqual(one('lev', 'comment').slice(0, 2), ['💬 תגובה על רגשות', '']);
+  assert.equal(one('lev', 'idea', 'לא מוצג')[0], '💡 רעיון לרגשות');
+  assert.equal(one('lev', 'idea', 'לא מוצג')[1], '');
+  assert.deepEqual(one('tanach', 'mistake', 'יונה').slice(0, 2), ['🔎 דיווח על טעות בתנ״ך', 'סיפור: יונה']);
+  assert.deepEqual(one('tanach', 'comment', 'יונה').slice(0, 2), ['💬 תגובה על תנ״ך', 'סיפור: יונה']);
+  assert.equal(one('tanach', 'idea')[0], '💡 רעיון לתנ״ך');
+  // why and safa unchanged.
+  assert.deepEqual(one('safa', 'mistake', 'שיעור 3').slice(0, 2), ['🔎 דיווח על טעות בשפה', 'שיעור: שיעור 3']);
+  assert.equal(one('why', 'question')[0], '❓ שאלה חדשה ללמה?');
+  assert.equal(one('safa', 'idea')[0], '💡 רעיון לשפה');
+  // The summary names the section too.
+  const sum = formatSummary([{ id: 3, ...validateAsk({ at, page: 'lev', kind: 'comment', lesson: 'דני', words: 'יפה' }) }])[0].text;
+  assert.match(sum, /💬 תגובה על רגשות \(דני\) · #3/);
+  // Unknown pages and kinds are still refused.
+  assert.throws(() => validateAsk({ at, page: 'chesbon', kind: 'comment', words: 'x' }), /bad page/);
+  assert.throws(() => validateAsk({ at, page: 'Lev', kind: 'comment', words: 'x' }), /bad page/);
+  assert.throws(() => validateAsk({ at, page: 'lev', kind: 'praise', words: 'x' }), /bad kind/);
+});
+
+test('a lev row goes through: stored ok and told, words as plain data', async () => {
+  const evil = `'); DROP TABLE reelbanana_asks; -- $(rm -rf /) <b>x</b>`;
+  const s = site([
+    await sealRow(pubJwk, 1, { at: '2026-12-29 07:00:00', page: 'lev', kind: 'mistake', lesson: 'הפחד של נועה', words: evil }),
+    await sealRow(pubJwk, 2, { at: '2026-12-29 07:00:00', page: 'tanach', kind: 'comment', lesson: '', words: 'אהבתי' }),
+    await sealRow(pubJwk, 3, { at: '2026-12-29 07:00:00', page: 'math', kind: 'comment', lesson: '', words: 'x' }),
+  ]);
+  const o = outbox();
+  await runOnce({ key, fetchBox: s, send: o.send, now: () => MORNING, log: quiet });
+  assert.deepEqual(stored().map((a) => [a.id, a.status]), [[1, 'ok'], [2, 'ok'], [3, 'bad']]);
+  assert.equal(stored()[0].words, evil);
+  assert.equal(o.sent.length, 2);
+  assert.deepEqual(o.sent[0].split('\n').slice(0, 4), ['🔎 דיווח על טעות ברגשות', 'סיפור: הפחד של נועה', '', evil]);
+  assert.equal(o.sent[1].split('\n')[0], '💬 תגובה על תנ״ך');
 });
