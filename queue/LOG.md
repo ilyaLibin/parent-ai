@@ -13,3 +13,4 @@ meraglim · 13-meraglim.json · 7.5 min · T7 failed (line 2: mispronounced גִ
 saba · 14-saba.json · 7.8 min · T7 failed (line 1: mispronounced זְבוּלוּן), T11 failed (line 3: mispronounced וכמנשה) · 698/1300 today · 31331fb7d3
 achim · 15-achim.json · 6.0 min · T2 failed (line 2: mispronounced וְהַעֲבִירוּ) · 741/1300 today · 5d98280cbd
 eich2 · 16-eich2.json · 6.6 min · all good · 800/1300 today · 472aa0a99b
+mispar2 · 17-mispar2.json · 6.0 min · T3 failed (line 1: mispronounced אוֹפְּס) · 841/1300 today · 91ba61ba2f
