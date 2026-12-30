@@ -1,0 +1,33 @@
+{
+ "dur": 16.45,
+ "t": {
+  "pre.0": [
+   0.05,
+   7.11
+  ],
+  "nx.0": [
+   8.72,
+   16.4
+  ]
+ },
+ "takes": {
+  "EP": {
+   "take": "EPc",
+   "start": 0.05,
+   "end": 16.4,
+   "ids": [
+    "pre.0",
+    "nx.0"
+   ],
+   "pauses": [
+    1.61
+   ],
+   "cps": 10.56,
+   "other": [
+    "other/EPa.mp3",
+    "other/EPb.mp3"
+   ],
+   "nudge": "faster"
+  }
+ }
+}
