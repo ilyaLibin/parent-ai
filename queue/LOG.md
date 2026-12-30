@@ -5,3 +5,4 @@ sulam · 05-sulam.json · 5.4 min · T4 failed (line 1: wrong_word בּוֹאו�
 leah · 06-leah.json · 7.2 min · T8 failed (line 1: mispronounced הָרִימוּ) · 326/1300 today · 5ceefba7b2
 shvatim · 07-shvatim.json · 37.6 min · all good · 383/1300 today · 53a7b5788f
 bricha · 08-bricha.json · 23.9 min · all good · 448/1300 today · cc41534609
+maavak · 09-maavak.json · 5.1 min · all good · 484/1300 today · 9aad8e324b
