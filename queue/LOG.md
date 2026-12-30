@@ -15,3 +15,4 @@ achim · 15-achim.json · 6.0 min · T2 failed (line 2: mispronounced וְהַע
 eich2 · 16-eich2.json · 6.6 min · all good · 800/1300 today · 472aa0a99b
 mispar2 · 17-mispar2.json · 6.0 min · T3 failed (line 1: mispronounced אוֹפְּס) · 841/1300 today · 91ba61ba2f
 ha2 · 18-ha2.json · 12.9 min · T11 failed (line 1: extra אצ'ו; line 3: extra הא) · 889/1300 today · e29a7e75c3
+sheli2 · 19-sheli2.json · 12.0 min · all good · 926/1300 today · 856b2e716f
