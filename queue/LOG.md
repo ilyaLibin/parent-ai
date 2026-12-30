@@ -11,3 +11,4 @@ binyamin · 11-binyamin.json · 5.0 min · all good · 567/1300 today · 624e0a3
 potifar · 12-potifar.json · 5.8 min · all good · 617/1300 today · 9f9eca2aa7
 meraglim · 13-meraglim.json · 7.5 min · T7 failed (line 2: mispronounced גִּרְרוּ) · 654/1300 today · 5a52813002
 saba · 14-saba.json · 7.8 min · T7 failed (line 1: mispronounced זְבוּלוּן), T11 failed (line 3: mispronounced וכמנשה) · 698/1300 today · 31331fb7d3
+achim · 15-achim.json · 6.0 min · T2 failed (line 2: mispronounced וְהַעֲבִירוּ) · 741/1300 today · 5d98280cbd
