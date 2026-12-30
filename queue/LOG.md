@@ -4,3 +4,4 @@ bracha · 04-bracha.json · 8.7 min · all good · 241/250 today · b00720d8de
 sulam · 05-sulam.json · 5.4 min · T4 failed (line 1: wrong_word בּוֹאוּ) · 280/1300 today · fc0a011e7b
 leah · 06-leah.json · 7.2 min · T8 failed (line 1: mispronounced הָרִימוּ) · 326/1300 today · 5ceefba7b2
 shvatim · 07-shvatim.json · 37.6 min · all good · 383/1300 today · 53a7b5788f
+bricha · 08-bricha.json · 23.9 min · all good · 448/1300 today · cc41534609
