@@ -17,3 +17,4 @@ mispar2 · 17-mispar2.json · 6.0 min · T3 failed (line 1: mispronounced אוֹ
 ha2 · 18-ha2.json · 12.9 min · T11 failed (line 1: extra אצ'ו; line 3: extra הא) · 889/1300 today · e29a7e75c3
 sheli2 · 19-sheli2.json · 12.0 min · all good · 926/1300 today · 856b2e716f
 beerot_more · 19-beerot_more.json · 2.1 min · all good · 932/1300 today · 094ccf8587
+meraglim_more · 19-meraglim_more.json · 2.1 min · all good · 937/1300 today · 6268824ece
