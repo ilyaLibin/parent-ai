@@ -21,3 +21,4 @@ meraglim_more · 19-meraglim_more.json · 2.1 min · all good · 937/1300 today 
 saba_more · 19-saba_more.json · 0.7 min · all good · 940/1300 today · c2867174ac
 shvatim_more · 19-shvatim_more.json · 2.7 min · T20 failed (line 4: mispronounced הֶעָלִים) · 948/1300 today · 8db6427dc2
 nikud2 · 20-nikud2.json · 3.8 min · all good · 984/1300 today · 8ba7e082fe
+ktiv2 · 21-ktiv2.json · 5.9 min · all good · 1034/1300 today · d4599d4d45
