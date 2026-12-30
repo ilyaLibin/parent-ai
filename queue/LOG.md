@@ -19,3 +19,4 @@ sheli2 · 19-sheli2.json · 12.0 min · all good · 926/1300 today · 856b2e716f
 beerot_more · 19-beerot_more.json · 2.1 min · all good · 932/1300 today · 094ccf8587
 meraglim_more · 19-meraglim_more.json · 2.1 min · all good · 937/1300 today · 6268824ece
 saba_more · 19-saba_more.json · 0.7 min · all good · 940/1300 today · c2867174ac
+shvatim_more · 19-shvatim_more.json · 2.7 min · T20 failed (line 4: mispronounced הֶעָלִים) · 948/1300 today · 8db6427dc2
