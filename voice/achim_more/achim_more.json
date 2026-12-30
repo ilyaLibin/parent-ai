@@ -1,0 +1,24 @@
+{
+ "dur": 4.51,
+ "t": {
+  "pre.0": [
+   0.05,
+   4.46
+  ]
+ },
+ "takes": {
+  "EP": {
+   "take": "EPb",
+   "start": 0.05,
+   "end": 4.46,
+   "ids": [
+    "pre.0"
+   ],
+   "pauses": [],
+   "cps": 9.2,
+   "other": [
+    "other/EPa.mp3"
+   ]
+  }
+ }
+}
