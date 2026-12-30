@@ -22,3 +22,4 @@ saba_more · 19-saba_more.json · 0.7 min · all good · 940/1300 today · c2867
 shvatim_more · 19-shvatim_more.json · 2.7 min · T20 failed (line 4: mispronounced הֶעָלִים) · 948/1300 today · 8db6427dc2
 nikud2 · 20-nikud2.json · 3.8 min · all good · 984/1300 today · 8ba7e082fe
 ktiv2 · 21-ktiv2.json · 5.9 min · all good · 1034/1300 today · d4599d4d45
+hafuch2 · 22-hafuch2.json · 6.3 min · T11 failed (line 2: mispronounced גִּרְרוּ) · 1082/1300 today · 6521ac71dc
