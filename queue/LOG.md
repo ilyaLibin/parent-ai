@@ -2,3 +2,4 @@ nazid · 01-nazid.json · 4.9 min · T2 failed (line 3: mispronounced בעקב) 
 beerot · 03-beerot.json · 9.5 min · all good · 197/250 today · 58ed42737a
 bracha · 04-bracha.json · 8.7 min · all good · 241/250 today · b00720d8de
 sulam · 05-sulam.json · 5.4 min · T4 failed (line 1: wrong_word בּוֹאוּ) · 280/1300 today · fc0a011e7b
+leah · 06-leah.json · 7.2 min · T8 failed (line 1: mispronounced הָרִימוּ) · 326/1300 today · 5ceefba7b2
