@@ -35,8 +35,8 @@ db.exec(`
     status TEXT NOT NULL,          -- ok | bad (could not be opened / failed checks; kept so the cursor moves on)
     error TEXT,
     at TEXT,                       -- UTC, as the site wrote it ('YYYY-MM-DD HH:MM:SS')
-    page TEXT,                     -- why | safa
-    kind TEXT,                     -- question | mistake | idea
+    page TEXT,                     -- why | safa | lev | tanach
+    kind TEXT,                     -- question | mistake | idea | comment
     lesson TEXT,
     words TEXT,
     fetched_at INTEGER NOT NULL,
@@ -56,10 +56,15 @@ export interface BoxRow {
   c: string;
 }
 
+export const PAGES = ['why', 'safa', 'lev', 'tanach'] as const;
+export const KINDS = ['question', 'mistake', 'idea', 'comment'] as const;
+export type Page = (typeof PAGES)[number];
+export type Kind = (typeof KINDS)[number];
+
 export interface Ask {
   at: string;
-  page: 'why' | 'safa';
-  kind: 'question' | 'mistake' | 'idea';
+  page: Page;
+  kind: Kind;
   lesson: string;
   words: string;
 }
@@ -151,14 +156,14 @@ export function validateAsk(obj: unknown): Ask {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('not an object');
   const o = obj as Record<string, unknown>;
   if (typeof o.at !== 'string' || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(o.at)) throw new Error('bad at');
-  if (o.page !== 'why' && o.page !== 'safa') throw new Error('bad page');
-  if (o.kind !== 'question' && o.kind !== 'mistake' && o.kind !== 'idea') throw new Error('bad kind');
+  if (!(PAGES as readonly unknown[]).includes(o.page)) throw new Error('bad page');
+  if (!(KINDS as readonly unknown[]).includes(o.kind)) throw new Error('bad kind');
   const lessonRaw = o.lesson ?? '';
   if (typeof lessonRaw !== 'string' || lessonRaw.length > MAX_LESSON) throw new Error('bad lesson');
   if (typeof o.words !== 'string' || o.words.length > MAX_WORDS) throw new Error('bad words');
   const words = cleanText(o.words);
   if (!words) throw new Error('empty words');
-  return { at: o.at, page: o.page, kind: o.kind, lesson: cleanText(lessonRaw), words };
+  return { at: o.at, page: o.page as Page, kind: o.kind as Kind, lesson: cleanText(lessonRaw), words };
 }
 
 /** Checks the box response's shape. Rows not above `after` (or the previous row) are ignored. */
@@ -202,11 +207,34 @@ export const fetchBox: FetchBox = async (after) => {
 
 // ---------- formatting
 
-const HEAD: Record<Ask['kind'], string> = {
+// why and safa share the original headings (by kind only), as before.
+const HEAD_OLD: Record<Kind, string> = {
   question: '❓ שאלה חדשה ללמה?',
   mistake: '🔎 דיווח על טעות בשפה',
   idea: '💡 רעיון לשפה',
+  comment: '💬 תגובה על השפה',
 };
+
+const HEAD: Record<Page, Record<Kind, string>> = {
+  why: HEAD_OLD,
+  safa: HEAD_OLD,
+  lev: {
+    question: '❓ שאלה על רגשות',
+    mistake: '🔎 דיווח על טעות ברגשות',
+    comment: '💬 תגובה על רגשות',
+    idea: '💡 רעיון לרגשות',
+  },
+  tanach: {
+    question: '❓ שאלה על תנ״ך',
+    mistake: '🔎 דיווח על טעות בתנ״ך',
+    comment: '💬 תגובה על תנ״ך',
+    idea: '💡 רעיון לתנ״ך',
+  },
+};
+
+const head = (a: Ask): string => (HEAD[a.page] ?? HEAD_OLD)[a.kind] ?? HEAD_OLD.question;
+const showsLesson = (a: Ask): boolean => (a.kind === 'mistake' || a.kind === 'comment') && !!a.lesson;
+const lessonWord = (a: Ask): string => (a.page === 'lev' || a.page === 'tanach' ? 'סיפור' : 'שיעור');
 
 export function israelDay(ms: number): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit' }).format(ms);
@@ -227,15 +255,15 @@ interface StoredAsk extends Ask {
 }
 
 export function formatSingle(a: StoredAsk): string {
-  const lines = [HEAD[a.kind]];
-  if (a.kind === 'mistake' && a.lesson) lines.push(`שיעור: ${a.lesson}`);
+  const lines = [head(a)];
+  if (showsLesson(a)) lines.push(`${lessonWord(a)}: ${a.lesson}`);
   lines.push('', a.words, '', `#${a.id} · ${whenIsrael(a.at)}`);
   return lines.join('\n');
 }
 
 function summaryItem(a: StoredAsk): string {
-  const head = HEAD[a.kind] + (a.kind === 'mistake' && a.lesson ? ` (${a.lesson})` : '');
-  return `${head} · #${a.id} · ${whenIsrael(a.at)}\n${a.words}`;
+  const h = head(a) + (showsLesson(a) ? ` (${a.lesson})` : '');
+  return `${h} · #${a.id} · ${whenIsrael(a.at)}\n${a.words}`;
 }
 
 /** Summary messages, each under Telegram's limit, with the ids each one covers. */
