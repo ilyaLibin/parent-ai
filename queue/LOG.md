@@ -9,3 +9,4 @@ maavak · 09-maavak.json · 5.1 min · all good · 484/1300 today · 9aad8e324b
 esav · 10-esav.json · 4.9 min · T7 failed (line 1: mispronounced גִּרְרוּ) · 524/1300 today · 0130a9289e
 binyamin · 11-binyamin.json · 5.0 min · all good · 567/1300 today · 624e0a39a6
 potifar · 12-potifar.json · 5.8 min · all good · 617/1300 today · 9f9eca2aa7
+meraglim · 13-meraglim.json · 7.5 min · T7 failed (line 2: mispronounced גִּרְרוּ) · 654/1300 today · 5a52813002
