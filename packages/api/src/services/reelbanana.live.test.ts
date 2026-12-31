@@ -64,10 +64,10 @@ const SAMPLE = {
 test('days=1: totals, before (yesterday), hours, sources, lands, devices, here', async () => {
   assert.deepEqual(await refreshNow({ key, fetchHits: counter(await box(SAMPLE)), now: () => NOW, log: quiet }), { fresh: true });
   const live = liveStats(1, true, NOW + 1000);
-  assert.deepEqual(Object.keys(live), ['at', 'fresh', 'here', 'since', 'until', 'totals', 'before', 'days', 'hours', 'sources', 'films', 'pages', 'lands', 'devices', 'asks', 'people', 'players']);
+  assert.deepEqual(Object.keys(live), ['at', 'fresh', 'here', 'since', 'until', 'totals', 'before', 'days', 'hours', 'sources', 'films', 'stops', 'pages', 'lands', 'devices', 'asks', 'people', 'players']);
   assert.equal(live.at, NOW);
   assert.deepEqual([live.since, live.until], [TODAY, TODAY]);
-  assert.deepEqual(live.totals, { open: 6, visit: 7, play: 3, end: 1, game: 0, secs: 340 });
+  assert.deepEqual(live.totals, { open: 6, visit: 7, play: 3, q1: 0, q2: 0, q3: 0, end: 1, game: 0, secs: 340 });
   assert.deepEqual(live.before, { visit: 4, play: 2 });
   assert.deepEqual(live.days, [{ day: TODAY, visits: 7 }]);
   assert.equal(live.hours.length, 24);
@@ -77,7 +77,7 @@ test('days=1: totals, before (yesterday), hours, sources, lands, devices, here',
     { src: 'direct', visits: 2, plays: 0, ends: 0, secs: 40 },
     { src: 'whatsapp', visits: 0, plays: 1, ends: 0, secs: 0 },
   ]);
-  assert.deepEqual(live.films, [{ page: '/why/body#food', play: 3, end: 1, game: 0 }]);
+  assert.deepEqual(live.films, [{ page: '/why/body#food', play: 3, end: 1, game: 0, stops: { play: 0, q1: 0, q2: 0, q3: 0, end: 0 } }]);
   assert.deepEqual(live.pages, [{ page: '/why/', open: 6 }]);
   assert.deepEqual(live.lands, [{ name: 'IL', n: 6 }, { name: '-', n: 1 }]);
   assert.deepEqual(live.devices, [{ name: 'phone', n: 5 }, { name: 'computer', n: 2 }]);
