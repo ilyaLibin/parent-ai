@@ -6,6 +6,7 @@ import {
   listCalendars,
 } from '../services/google-calendar.service.js';
 import { exchangeGmailCode, GMAIL_OAUTH_STATE } from '../services/gmail.service.js';
+import { exchangeGscCode, GSC_OAUTH_STATE } from '../services/search-console.service.js';
 
 const calendar = new Hono();
 
@@ -24,7 +25,10 @@ calendar.get('/calendar/callback', async (c) => {
 
   try {
     // Gmail (read-only) shares this OAuth client and redirect URI; `state` tells them apart.
-    if (c.req.query('state') === GMAIL_OAUTH_STATE) await exchangeGmailCode(code);
+    // Search Console (read-only) too: its own token, only the webmasters.readonly scope.
+    const state = c.req.query('state');
+    if (state === GMAIL_OAUTH_STATE) await exchangeGmailCode(code);
+    else if (state === GSC_OAUTH_STATE) await exchangeGscCode(code);
     else await exchangeCodeForTokens(code);
     // Redirect to dashboard settings page
     const dashboardUrl = process.env.DASHBOARD_URL || 'http://localhost:3000';
