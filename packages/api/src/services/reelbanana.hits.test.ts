@@ -94,6 +94,10 @@ test('the weekly report: visits, change, sources, top 3 films, ends', async () =
       w('2026-12-29', 'visit', 'why', 'tiktok', 7), // last week (12.29–1.2)
       w('2027-01-04', 'play', 'why/flour', '', 8),
       w('2027-01-04', 'end', 'why/flour', '', 5),
+      w('2026-12-31', 'play', 'why/flour', '', 40), // before the parts were counted: not in stops
+      w('2027-01-04', 'q1', 'why/flour', '', 7),
+      w('2027-01-04', 'q2', 'why/flour', '', 6),
+      w('2027-01-04', 'q3', 'why/flour', '', 5),
       w('2027-01-05', 'play', 'why/cats', '', 6),
       w('2027-01-05', 'end', 'why/cats', '', 2),
       w('2027-01-06', 'play', 'why/rain', '', 3),
@@ -122,7 +126,10 @@ test('the weekly report: visits, change, sources, top 3 films, ends', async () =
   const s = siteStats('2027-01-03', '2027-01-09');
   assert.equal(s.visitsByDay.length, 7);
   assert.deepEqual(s.visitsByDay.find((d) => d.day === '2027-01-04'), { day: '2027-01-04', visits: 10 });
-  assert.deepEqual(s.films[0], { page: 'why/flour', play: 8, end: 5, game: 2 });
+  assert.deepEqual(s.films[0], { page: 'why/flour', play: 8, end: 5, game: 2, stops: { play: 8, q1: 7, q2: 6, q3: 5, end: 5 } });
+  assert.deepEqual(s.stops, { play: 18, q1: 7, q2: 6, q3: 5, end: 7 });
+  const older = siteStats('2026-12-29', '2027-01-09').films[0];
+  assert.deepEqual([older.play, older.stops.play], [48, 8]);
 });
 
 test('an empty week: one line', () => {

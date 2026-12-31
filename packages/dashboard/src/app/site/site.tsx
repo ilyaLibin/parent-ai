@@ -17,7 +17,8 @@ interface Live {
   days: { day: string; visits: number }[];
   hours: number[];
   sources: { src: string; visits: number; plays: number; ends: number; secs: number }[];
-  films: { page: string; play: number; end: number; game: number }[];
+  films: { page: string; play: number; end: number; game: number; stops?: Stops }[];
+  stops?: Stops;
   pages: { page: string; open: number }[];
   lands: { name: string; n: number }[];
   devices: { name: string; n: number }[];
@@ -25,6 +26,8 @@ interface Live {
   people: Unique;
   players: Unique;
 }
+// Who started and who got to a quarter, a half, three quarters and the end; only days from 1.1.2027.
+interface Stops { play: number; q1: number; q2: number; q3: number; end: number }
 // Different browsers (not people): today, this week (from Sunday), this month, new today. Not tied to the days choice.
 interface Unique { today: number; week: number; month: number; fresh: number }
 interface MiniApp { ready: () => void; expand: () => void; setHeaderColor?: (c: string) => void; setBackgroundColor?: (c: string) => void }
@@ -39,6 +42,7 @@ const num = (n: number) => n.toLocaleString('he-IL');
 // The site started counting different browsers on 30.12.2026: say so while the week or month shown began earlier.
 const COUNT_START = '2026-12-30';
 const weekStart = (day: string) => { const [y, m, d] = day.split('-').map(Number); const t = Date.UTC(y, m - 1, d); return new Date(t - new Date(t).getUTCDay() * 86_400_000).toISOString().slice(0, 10); };
+const PARTS = [['q1', 'רבע'], ['q2', 'חצי'], ['q3', '¾'], ['end', 'הסוף']] as const;
 const pct = (a: number, b: number) => (b ? `${Math.min(100, Math.round((a / b) * 100))}%` : '–');
 const time = (s: number) => (s < 60 ? `${Math.round(s)} שנ׳` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')} דק׳`);
 const shortDay = (d: string) => `${Number(d.slice(8, 10))}.${Number(d.slice(5, 7))}`;
@@ -174,12 +178,23 @@ export function Site() {
       </section>
 
       <section>
+        <header><h2>עד איפה צופים</h2></header>
+        {data.stops && data.stops.play > 0 ? <>
+          <div className="stops">
+            {PARTS.map(([k, label]) => <div key={k}><div className="col"><i style={{ height: `${Math.min(100, (data.stops![k] / data.stops!.play) * 100)}%` }} /></div><b>{pct(data.stops![k], data.stops!.play)}</b><small>{label}</small></div>)}
+          </div>
+          <p className="none">מתוך {num(data.stops.play)} שהתחילו סרט או שיעור.</p>
+        </> : <p className="none">נספר מ־1.1.2027. עוד אין נתונים.</p>}
+      </section>
+
+      <section>
         <header><h2>מה ראו</h2></header>
         {films.length ? films.map((f) => (
           <div className="row" key={f.page}>
             <span className="what">{name(f.page)}</span><b>{num(f.play)}</b>
             <div className="bar"><i style={{ width: `${(f.play / maxFilm) * 100}%` }} /></div>
             <small>{pct(f.end, f.play)} עד הסוף{f.game ? ` · ${num(f.game)} שיחקו` : ''}</small>
+            {f.stops && f.stops.play > 0 && <small>הגיעו לרבע {pct(f.stops.q1, f.stops.play)} · לחצי {pct(f.stops.q2, f.stops.play)} · ל־¾ {pct(f.stops.q3, f.stops.play)}</small>}
           </div>
         )) : <p className="none">עוד לא התחיל אף סרט בתקופה הזאת.</p>}
       </section>
@@ -196,6 +211,12 @@ export function Site() {
       </section>
 
       <section><p className="line"><span className="what">שאלות ורעיונות מילדים</span><b>{num(data.asks)}</b></p></section>
+
+      <section className="own">
+        <p>לא לספור את המכשיר הזה:</p>
+        <a href="https://reelbanana.com/?count=off" target="_blank" rel="noreferrer">באתר</a>
+        <a href="https://games.reelbanana.com/?count=off" target="_blank" rel="noreferrer">במשחקים</a>
+      </section>
 
       <footer>{bad || !data.fresh ? 'האתר לא ענה עכשיו. אלה המספרים האחרונים, ' : 'מתעדכן לבד. עודכן ב־'}{data.at ? new Date(data.at).toLocaleTimeString('he-IL', { timeZone: 'Asia/Jerusalem' }) : '—'}</footer>
     </main>
@@ -216,5 +237,7 @@ main:has(>.rb){padding:0!important}
 .rb .bars{display:flex;height:148px;align-items:stretch}.rb .bars button{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;position:relative;padding-bottom:22px;background:linear-gradient(var(--line),var(--line)) 0 calc(100% - 21px)/100% 1px no-repeat}.rb .bars i{display:block;width:calc(100% - 2px);max-width:28px;background:var(--ban);border-radius:4px 4px 0 0}.rb .bars .sel i{background:#fff6e4}.rb .bars .off{opacity:.45}.rb .bars em{position:absolute;bottom:0;font-style:normal;font-size:13px;line-height:1;color:var(--soft);white-space:nowrap}
 .rb .row{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:9px 0}.rb .row+.row{border-top:1px solid var(--line)}.rb .row .bar,.rb .row small{grid-column:1/3}.rb .bar{height:6px;border-radius:3px;background:#432852}.rb .bar i{display:block;height:100%;border-radius:3px;background:var(--ban)}
 .rb .ppl{display:grid;gap:10px}.rb .ppl header{margin-bottom:0}.rb .ppl .sum{grid-template-columns:repeat(4,1fr);gap:12px}.rb .ppl .sum b{font-size:26px}.rb .ppl .sum span{font-size:14px}.rb .games{color:var(--soft);font-size:14px}
+.rb .stops{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;text-align:center;margin-bottom:10px}.rb .stops>div{display:grid;gap:4px;justify-items:center}.rb .stops .col{height:84px;width:100%;max-width:64px;border-radius:6px;background:#432852;display:flex;align-items:flex-end;overflow:hidden}.rb .stops .col i{display:block;width:100%;background:var(--ban)}.rb .stops b{font-size:20px}
+.rb .own{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.rb .own a{color:var(--ink);background:var(--line);text-decoration:none;font-weight:600;border-radius:11px;padding:10px 16px}
 .rb .two{display:grid;grid-template-columns:1fr 1fr;gap:14px}.rb .line{display:flex;justify-content:space-between;gap:12px;padding:6px 0}.rb .line+.line{border-top:1px solid var(--line)}.rb .line span{overflow-wrap:anywhere}.rb footer{text-align:center}
 `;

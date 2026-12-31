@@ -14,13 +14,16 @@ export const HITS_START = '2026-12-29';
 const MAX_BODY = 2_000_000;
 const MAX_SEALED = 1_000_000;
 const MAX_HIT_ROWS = 20_000;
-export const WHATS = ['open', 'visit', 'play', 'end', 'game'] as const;
+export const WHATS = ['open', 'visit', 'play', 'q1', 'q2', 'q3', 'end', 'game'] as const;
+// q1 q2 q3: a quarter, a half, three quarters of a film went by. The site counts them (and every way to start a film) since
+// 31.12.2026, so where children stop is computed only from whole days, never from the older plays.
+export const STOPS_START = '2027-01-01';
 export type What = (typeof WHATS)[number];
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS reelbanana_hits (
     day TEXT NOT NULL,             -- Israel date YYYY-MM-DD
-    what TEXT NOT NULL,            -- open | visit | play | end | game
+    what TEXT NOT NULL,            -- open | visit | play | q1 | q2 | q3 | end | game
     page TEXT NOT NULL DEFAULT '',
     src TEXT NOT NULL DEFAULT '',  -- visits only: tiktok, google, direct, whatsapp or a host name
     n INTEGER NOT NULL,            -- the day's total so far (replaced, never added)
@@ -286,6 +289,23 @@ export async function syncHits(
 
 // ---------- reading
 
+/** How many started a film and how many got to each part of it, only days from STOPS_START. */
+export interface Stops {
+  play: number;
+  q1: number;
+  q2: number;
+  q3: number;
+  end: number;
+}
+
+export interface FilmStats {
+  page: string;
+  play: number;
+  end: number;
+  game: number;
+  stops: Stops;
+}
+
 export interface SiteStats {
   since: string;
   until: string;
@@ -293,7 +313,8 @@ export interface SiteStats {
   totals: Record<What, number>;
   visitsByDay: { day: string; visits: number }[];
   visitsBySource: { src: string; visits: number }[];
-  films: { page: string; play: number; end: number; game: number }[];
+  films: FilmStats[];
+  stops: Stops; // all films together
   opensByPage: { page: string; open: number }[];
   rows: Hit[];
 }
@@ -305,7 +326,9 @@ export function siteStats(since: string, until: string): SiteStats {
   const totals = Object.fromEntries(WHATS.map((w) => [w, 0])) as Record<What, number>;
   const byDay = new Map<string, number>();
   const bySrc = new Map<string, number>();
-  const films = new Map<string, { page: string; play: number; end: number; game: number }>();
+  const none = (): Stops => ({ play: 0, q1: 0, q2: 0, q3: 0, end: 0 });
+  const stops = none();
+  const films = new Map<string, FilmStats>();
   const opens = new Map<string, number>();
   for (let d = since; d <= until; d = addDays(d, 1)) byDay.set(d, 0);
   for (const r of rows) {
@@ -316,8 +339,12 @@ export function siteStats(since: string, until: string): SiteStats {
       bySrc.set(s, (bySrc.get(s) ?? 0) + r.n);
     } else if (r.what === 'open') opens.set(r.page, (opens.get(r.page) ?? 0) + r.n);
     else {
-      const f = films.get(r.page) ?? { page: r.page, play: 0, end: 0, game: 0 };
-      f[r.what] += r.n;
+      const f = films.get(r.page) ?? { page: r.page, play: 0, end: 0, game: 0, stops: none() };
+      if (r.what === 'play' || r.what === 'end' || r.what === 'game') f[r.what] += r.n;
+      if (r.what !== 'game' && r.day >= STOPS_START) {
+        f.stops[r.what] += r.n;
+        stops[r.what] += r.n;
+      }
       films.set(r.page, f);
     }
   }
@@ -329,6 +356,7 @@ export function siteStats(since: string, until: string): SiteStats {
     visitsByDay: [...byDay].map(([day, visits]) => ({ day, visits })),
     visitsBySource: [...bySrc].map(([src, visits]) => ({ src, visits })).sort((a, b) => b.visits - a.visits || a.src.localeCompare(b.src)),
     films: [...films.values()].sort((a, b) => b.play - a.play || a.page.localeCompare(b.page)),
+    stops,
     opensByPage: [...opens].map(([page, open]) => ({ page, open })).sort((a, b) => b.open - a.open || a.page.localeCompare(b.page)),
     rows,
   };

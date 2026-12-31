@@ -1,6 +1,6 @@
 import { db } from '@parent-ai/shared';
 import { israelDay } from './reelbanana.service.js';
-import { addDays, hereNow, lastFetchAt, siteStats, type HereRow } from './reelbanana.hits.js';
+import { addDays, hereNow, lastFetchAt, siteStats, type FilmStats, type HereRow, type Stops } from './reelbanana.hits.js';
 
 // GET /reelbanana/live?days=1|7|30 — the dashboard's /site page (behind Cloudflare Access, like the rest of
 // the dashboard). The shape is exactly the `Live` interface at the top of dashboard app/site/site.tsx.
@@ -13,12 +13,13 @@ export interface Live {
   here: HereRow[];
   since: string;
   until: string;
-  totals: { open: number; visit: number; play: number; end: number; game: number; secs: number };
+  totals: { open: number; visit: number; play: number; q1: number; q2: number; q3: number; end: number; game: number; secs: number };
   before: { visit: number; play: number };
   days: { day: string; visits: number }[];
   hours: number[];
   sources: { src: string; visits: number; plays: number; ends: number; secs: number }[];
-  films: { page: string; play: number; end: number; game: number }[];
+  films: FilmStats[];
+  stops: Stops;
   pages: { page: string; open: number }[];
   lands: { name: string; n: number }[];
   devices: { name: string; n: number }[];
@@ -102,6 +103,7 @@ export function liveStats(days: number, fresh: boolean, nowMs = Date.now()): Liv
     hours,
     sources,
     films: cur.films,
+    stops: cur.stops,
     pages: cur.opensByPage,
     lands: marksSum(since, until, 'land').sort(byN),
     devices: marksSum(since, until, 'device').sort(byN),
