@@ -21,6 +21,7 @@ import { board } from './routes/board.routes.js';
 import { runRetry } from './routes/run-retry.routes.js';
 import { secmon } from './routes/secmon.routes.js';
 import { reelbanana } from './routes/reelbanana.routes.js';
+import { searchConsoleRoutes } from './routes/search-console.routes.js';
 
 const app = new Hono();
 
@@ -61,5 +62,6 @@ app.route('/', board);
 app.route('/', runRetry);
 app.route('/', secmon);
 app.route('/', reelbanana);
+app.route('/', searchConsoleRoutes);
 
 export { app };
