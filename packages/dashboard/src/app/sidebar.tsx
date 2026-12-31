@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ThemeToggle } from './components/theme-toggle';
@@ -12,20 +12,36 @@ const links = [
   { href: '/knowledge', label: 'knowledge' },
   { href: '/renovation', label: 'renovation' },
   { href: '/messages', label: 'messages' },
+  { href: '/site', label: 'reelbanana' },
   { href: '/logs', label: 'logs' },
   { href: '/tts', label: 'tts' },
   { href: '/settings', label: 'settings' },
 ];
 
+// True when the page was opened inside Telegram: its apps inject a proxy object, Telegram Web uses an iframe, and all of
+// them put tgWebApp… in the address (telegram-web-app.js keeps it in sessionStorage for a reload).
+function inTelegram(): boolean {
+  if ('TelegramWebviewProxy' in window || window.parent !== window || location.hash.includes('tgWebApp')) return true;
+  try { return (sessionStorage.getItem('__telegram__initParams') ?? '').includes('tgWebApp'); } catch { return false; }
+}
+
 export function Sidebar() {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
 
-  // The recipe feed (/feed), the ideas feed (/ideas) and the reelbanana numbers (/site) are full-screen Telegram Mini Apps — no admin chrome.
-  if (pathname.startsWith('/feed') || pathname.startsWith('/ideas') || pathname.startsWith('/site')) return null;
+  const site = pathname.startsWith('/site');
+  // Decided after mount: the server can't know, and Telegram must never flash the menu.
+  const [browser, setBrowser] = useState(false);
+  useEffect(() => setBrowser(!inTelegram()), []);
+
+  // The recipe feed (/feed) and the ideas feed (/ideas) are full-screen Telegram Mini Apps — no admin chrome.
+  // The reelbanana numbers (/site) are one too, but in a browser they are an ordinary page of the dashboard.
+  if (pathname.startsWith('/feed') || pathname.startsWith('/ideas') || (site && !browser)) return null;
 
   return (
     <>
+      {/* /site is right to left and starts at the top: leave room for the menu button on a phone */}
+      {site && <style>{'@media(max-width:767px){.rb{padding-top:68px!important}}'}</style>}
       {/* Hamburger button — mobile only */}
       <button
         onClick={() => setOpen(true)}
