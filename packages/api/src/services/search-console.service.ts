@@ -17,7 +17,8 @@ export const GSC_HOSTS = ['reelbanana.com', 'games.reelbanana.com'] as const;
 export const GSC_SITEMAPS = GSC_HOSTS.map((h) => `https://${h}/sitemap.xml`);
 const TOKEN_TYPE = 'search_console';
 export const GSC_OAUTH_STATE = 'search_console';
-export const CONNECT_HINT = 'open http://brain.local:3033/search-console/connect on the Mac mini and approve read-only Search Console access';
+export const CONNECT_URL = 'https://brain.chia.so/api/search-console/connect';
+export const CONNECT_HINT = `open ${CONNECT_URL} (any computer or phone, behind the Cloudflare Access login) and approve read-only Search Console access`;
 
 export const MAX_URLS = 200;          // inspections per call
 const PAUSE_MS = 250;                 // between inspections: ≤ 240 a minute, Google allows 600
@@ -231,44 +232,92 @@ const totalsOf = (r: Row | undefined): Totals => ({
   position: num(r?.position, 1),
 });
 
+/** The old page that is gone; its impressions hide the rest of the site, so totals are also given without it. */
+export const GONE_PAGE = '/tools/gif-to-mp4';
+export const PERFORMANCE_VERSION = 2; // a stored answer of an older shape is fetched again
+const BREAKDOWN_ROWS = 1000;
+const TOP = 25;
+
+/** Most impressions first, then most clicks, then the key (stable). */
+export function byImpressions(a: Row, b: Row): number {
+  return (b.impressions ?? 0) - (a.impressions ?? 0) || (b.clicks ?? 0) - (a.clicks ?? 0) || String(a.keys?.[0] ?? '').localeCompare(String(b.keys?.[0] ?? ''));
+}
+
+type Filter = { dimension: string; operator: string; expression: string };
+
 export async function performance(deps: GscDeps) {
   const today = israelDay(deps.now());
   const hit = stored<Record<string, unknown>>(today, 'performance');
-  if (hit) return { ...hit.value, stored: true, fetchedAtIsrael: israelTime(hit.fetchedAt) };
+  if (hit && hit.value.version === PERFORMANCE_VERSION) return { ...hit.value, stored: true, fetchedAtIsrael: israelTime(hit.fetchedAt) };
 
   const ranges = performanceRanges(today);
   const url = `${SEARCH_BASE}/webmasters/v3/sites/${SITE}/searchAnalytics/query`;
-  const ask = (range: { start: string; end: string }, dimension: string | null, rowLimit: number) =>
+  const ask = (range: { start: string; end: string }, dimension: string | null, rowLimit: number, filter?: Filter) =>
     google<{ rows?: Row[] }>(deps, 'POST', url, {
       startDate: range.start,
       endDate: range.end,
       ...(dimension ? { dimensions: [dimension] } : {}),
+      ...(filter ? { dimensionFilterGroups: [{ filters: [filter] }], aggregationType: 'byPage' } : {}),
       rowLimit,
       dataState: 'final',
     }).then((r) => (Array.isArray(r.rows) ? r.rows : []));
+  const totalsFor = async (filter?: Filter) => {
+    const t = { current: totalsOf((await ask(ranges.current, null, 1, filter))[0]), previous: totalsOf((await ask(ranges.previous, null, 1, filter))[0]) };
+    return { ...t, change: diff(t.current, t.previous) };
+  };
 
-  const totals = { current: totalsOf((await ask(ranges.current, null, 1))[0]), previous: totalsOf((await ask(ranges.previous, null, 1))[0]) };
+  const totals = await totalsFor();
+  // Same page filter mechanics on both: "all pages" (a filter that matches every address) shows what Google's
+  // by-page counting alone does to the totals, so a difference is not blamed on the gone page.
+  const withoutGone = await totalsFor({ dimension: 'page', operator: 'notContains', expression: GONE_PAGE });
+  const allByPage = await totalsFor({ dimension: 'page', operator: 'contains', expression: 'reelbanana.com' });
+  const same = (a: Totals, b: Totals) => a.clicks === b.clicks && a.impressions === b.impressions;
+  const filterDiffers = !same(allByPage.current, totals.current) || !same(allByPage.previous, totals.previous);
+
+  const counts: Record<string, { rows: number; more: boolean }> = {};
   const breakdown = async (dimension: string, top: number) => {
-    const [now, before] = [await ask(ranges.current, dimension, top), await ask(ranges.previous, dimension, 1000)];
+    const [now, before] = [await ask(ranges.current, dimension, BREAKDOWN_ROWS), await ask(ranges.previous, dimension, BREAKDOWN_ROWS)];
+    counts[dimension] = { rows: now.length, more: now.length >= BREAKDOWN_ROWS };
     const prev = new Map(before.map((r) => [String(r.keys?.[0] ?? ''), r]));
-    return now.slice(0, top).map((r) => {
+    return [...now].sort(byImpressions).slice(0, top).map((r) => {
       const key = String(r.keys?.[0] ?? '');
       const p = prev.get(key);
       return { [dimension]: clean(key), ...totalsOf(r), previous: p ? totalsOf(p) : null };
     });
   };
+  const queries = await breakdown('query', TOP);
+  const pages = await breakdown('page', TOP);
+  const countries = await breakdown('country', 50);
+  const devices = await breakdown('device', 10);
+  const n = (d: string) => `${counts[d].rows}${counts[d].more ? '+' : ''}`;
+
   const value = {
+    version: PERFORMANCE_VERSION,
     property: GSC_PROPERTY,
     days: {
       current: ranges.current,
       previous: ranges.previous,
       note: `28 days ${ranges.current.start}..${ranges.current.end} against ${ranges.previous.start}..${ranges.previous.end}; the range ends 3 days ago because Google's newest 2–3 days are not complete. Google's days are Pacific time. ctr is in percent.`,
     },
-    totals: { ...totals, change: diff(totals.current, totals.previous) },
-    queries: await breakdown('query', 25),
-    pages: await breakdown('page', 25),
-    countries: await breakdown('country', 50),
-    devices: await breakdown('device', 10),
+    totals,
+    totalsWithoutGoneGifToMp4Page: {
+      ...withoutGone,
+      filter: `page does not contain "${GONE_PAGE}" (any host)`,
+      allPagesSameFilterMechanics: { current: allByPage.current, previous: allByPage.previous },
+      filterGivesOtherTotals: filterDiffers,
+      note: filterDiffers
+        ? `Google's page filter counts by page, and with it even all pages give other totals (${allByPage.current.clicks} clicks, ${allByPage.current.impressions} impressions now) than the property totals (${totals.current.clicks} clicks, ${totals.current.impressions} impressions). Compare these numbers with allPagesSameFilterMechanics, not with totals.`
+        : 'Google\'s page filter gives the same totals as the property for all pages, so these numbers compare directly with totals.',
+    },
+    found: {
+      queries: counts.query.rows,
+      pages: counts.page.rows,
+      note: `Google had ${n('query')} queries and ${n('page')} pages in the current 28 days (asked for up to ${BREAKDOWN_ROWS}; + = there are more; anonymized queries are never listed). The top ${TOP} are sorted by impressions, then clicks.`,
+    },
+    queries,
+    pages,
+    countries,
+    devices,
   };
   const at = deps.now();
   store(today, 'performance', '', value, at);
@@ -509,9 +558,19 @@ export async function pages(deps: GscDeps, given?: unknown[]) {
       }
     : null;
 
+  const left = urls.length - results.length;
   return {
     property: GSC_PROPERTY,
     day: today,
+    progress: {
+      done: results.length,
+      left,
+      total: urls.length,
+      callAgain: left > 0,
+      message: left > 0
+        ? `${results.length} of ${urls.length} addresses done, ${left} left: call search_console pages again until left is 0. Addresses done today are stored and not asked again.`
+        : `All ${urls.length} addresses done (${inspected} inspected in this call, ${fromStore} from today's store); nothing left.`,
+    },
     source,
     ...(sitemapProblems.length ? { sitemapProblems } : {}),
     addresses: urls.length,
