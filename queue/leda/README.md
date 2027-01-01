@@ -23,12 +23,17 @@ Ilya chose the voice on 31 December 2026: "This is the one! Leda". All 28 storie
 | בּוֹאוּ | BO-u | בּוֹ־אוּ |
 | פֶּדַל | PE-dal | said in the direction |
 | מַרְשָׁל | MAR-shal | look what your repaired job has |
-| תּוֹפְפוּ | tofe-FU, never to-FE-fu and never TO-fefu | new, please look for a spelling |
+| תּוֹפְפוּ | tofe-FU, never to-FE-fu and never TO-fefu | the word without nikud, and "to-fe-FU, never to-FE-fu" in the direction |
 | יַפָּן, פָּרִיז | ya-PAN, pa-RIZ, and their first sound whole | |
 | כְּרִיסְטוֹפוֹרִי | kris-TO-fo-ri | |
 | סִינְקוֹפָּה | sin-KO-pa, one word without gaps | |
 | פְּיֶיר שֶׁפֶר | pyer she-FER | |
 | אַרְפֶּג׳וֹ | ar-PE-jo | |
+| כֶּבֶל | | better another word: she says kabel in most takes |
+| תְּסַקְרְצ׳וּ | | better: תַּעֲשׂוּ סְקְרַצ׳ |
+| מוּג (Bob Moog) | like vogue | מוֹג |
 | 2024, 1973 and the other years | in words | written out in the text |
 
 "u-" said as "ve-" is everyday speech and fine.
+
+**All 28 were done in the night of 1 January 2027 and are on the site.** What was learned: without whisper (`VOICE_WHISPER=false`) a story takes a few minutes instead of half an hour, and the sentence breaks come from the silences. One session at a time is faster than three. Bring the parts to the same level at the end (`radio_leda_rebuild.py`), or they are up to 4 LU apart. A direction like "out of breath" makes breathing sounds: write "only speech".
