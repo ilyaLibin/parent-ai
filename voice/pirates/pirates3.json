@@ -1,0 +1,96 @@
+{
+ "name": "pirates3",
+ "voice": "Algenib",
+ "style": "tale",
+ "pace": 11,
+ "takes": 1,
+ "model": "gemini-2.5-flash-preview-tts",
+ "who": "An old sea dog tells a pirate story to two children in a harbour tavern: gravelly, warm, full of fun, quick, and he does the voices. Clear Hebrew, every word easy to understand.",
+ "say": "קפטן = KAP-ten, stress on the FIRST syllable, like the English word captain, never kap-TEN. קפטנית = KAP-tenit, stress on the FIRST syllable. שֶׁלָּהֶם = she-la-HEM, stress on the LAST syllable, never she-LA-hem. פּוֹלוּנְדְרָה = po-LUN-dra. גֶּזֶר = GE-zer. סְעָרָה = se-a-RA",
+ "parts": [
+  {
+   "id": "A",
+   "direction": "an old sea dog begins his best story, warm, quick, full of fun, then a wink",
+   "lines": [
+    {
+     "id": "1a1",
+     "text": "סְפִינָה אַחַת עוֹמֶדֶת רֵיקָה. וְהַקפטן שֶׁלָּהּ צוֹעֵק כְּבָר שָׁעָה."
+    },
+    {
+     "id": "1a3",
+     "text": "קוֹרְאִים לוֹ קפטן גֶּזֶר. מִסְתַּכְּלִים עַל הַזָּקָן, וּמְבִינִים לָמָּה."
+    }
+   ]
+  },
+  {
+   "id": "B",
+   "direction": "proud and wide, then a cheerful vote",
+   "lines": [
+    {
+     "id": "1d0",
+     "text": "לְכָל קפטן הָיָה דֶּגֶל מִשֶּׁלּוֹ. כָּכָה יָדְעוּ מֵרָחוֹק מִי בָּא. מָה בַּדֶּגֶל שֶׁלָּכֶם?"
+    },
+    {
+     "id": "5q3",
+     "text": "אָז מַצְבִּיעִים! מִי הַקפטן שֶׁלָּנוּ?"
+    }
+   ]
+  },
+  {
+   "id": "C",
+   "direction": "quiet, a discovery, each line is a small mystery",
+   "lines": [
+    {
+     "id": "1g9",
+     "text": "הָעֲרָפֶל נִגְמַר. וְהַקפטן מוֹצִיא אֶת הַמַּפָּה."
+    },
+    {
+     "id": "1z1",
+     "text": "מִי צִיֵּיר אוֹתָהּ? הַקפטן שׁוֹתֵק."
+    },
+    {
+     "id": "2e1",
+     "text": "הַקפטן מוֹצִיא מַפְתֵּחַ. הַיָּדַיִים שֶׁלּוֹ רוֹעֲדוֹת."
+    },
+    {
+     "id": "2z1",
+     "text": "הַקפטן מִסְתַּכֵּל עַל הַיָּם. וְשָׁם, רָחוֹק, מִפְרָשִׂים שְׁחוֹרִים."
+    }
+   ]
+  },
+  {
+   "id": "D",
+   "direction": "danger, low and excited. the second line is suddenly silent, in awe",
+   "lines": [
+    {
+     "id": "3a0",
+     "text": "זֹאת הַסְּפִינָה שֶׁל קפטנית סְעָרָה. הִיא מְחַפֶּשֶׂת אֶת הַתֵּיבָה הַזֹּאת כָּל הַחַיִּים."
+    },
+    {
+     "id": "4e0",
+     "text": "וּפִתְאוֹם שֶׁקֶט. קפטנית סְעָרָה."
+    }
+   ]
+  },
+  {
+   "id": "E",
+   "direction": "before a swing on a rope, clear and lively",
+   "lines": [
+    {
+     "id": "4c1",
+     "text": "תּוֹפְסִים חֶבֶל, וְעוֹזְבִים בְּדִיּוּק מֵעַל הַסִּיפּוּן שֶׁלָּהֶם."
+    }
+   ]
+  },
+  {
+   "id": "F",
+   "direction": "the title of a chapter: calm at first, and then a sailor's shout of warning",
+   "lines": [
+    {
+     "id": "ct4",
+     "text": "פֶּרֶק רְבִיעִי. פּוֹלוּנְדְרָה!"
+    }
+   ]
+  }
+ ]
+}
