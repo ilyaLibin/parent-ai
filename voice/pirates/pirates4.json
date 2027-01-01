@@ -1,0 +1,102 @@
+{
+ "name": "pirates4",
+ "voice": "Algenib",
+ "style": "tale",
+ "pace": 11,
+ "takes": 1,
+ "model": "gemini-2.5-flash-preview-tts",
+ "who": "An old sea dog tells a pirate story to two children in a harbour tavern: gravelly, warm, full of fun, quick, and he does the voices. Clear Hebrew, every word easy to understand.",
+ "say": "מִפְרָס = mif-RAS, a sail. מִפְרָסִים = mif-ra-SIM, sails, with S. Never sh, never me-fa-resh. עָקוּם = a-KUM, with U. קָאפְּטֶן = KAP-ten. סְעָרָה = se-a-RA, a name. תּוּכִּי = TU-ki, two syllables, both heard. יוּרִי = YU-ri",
+ "parts": [
+  {
+   "id": "A",
+   "direction": "proud and wide: a ship comes alive. then a shout of joy in the middle of a battle",
+   "lines": [
+    {
+     "id": "1e1",
+     "text": "הַמִּפְרָס נִפְתָּח, הָרוּחַ תּוֹפֶסֶת אוֹתוֹ, וְהַסְּפִינָה זָזָה!"
+    },
+    {
+     "id": "4bhit",
+     "text": "פְּגִיעָה! הַמִּפְרָס נִקְרַע!"
+    }
+   ]
+  },
+  {
+   "id": "B",
+   "direction": "two riddles of a map, slow and sly",
+   "lines": [
+    {
+     "id": "2c1",
+     "text": "אֲנִי עֵץ, אֲבָל הַגַּב שֶׁלִּי עָקוּם."
+    },
+    {
+     "id": "6l1",
+     "text": "קָרוֹב לַדֶּקֶל הָעָקוּם"
+    }
+   ]
+  },
+  {
+   "id": "C",
+   "direction": "dark and slow, something is coming. the second line: suddenly silence, and then her name, in awe",
+   "lines": [
+    {
+     "id": "2z1",
+     "text": "הַקָאפְּטֶן מִסְתַּכֵּל עַל הַיָּם. וְשָׁם, רָחוֹק, מִפְרָסִים שְׁחוֹרִים."
+    },
+    {
+     "id": "4e0",
+     "text": "וּפִתְאוֹם שֶׁקֶט. סְעָרָה."
+    }
+   ]
+  },
+  {
+   "id": "D",
+   "direction": "shouting from the mast, all hands on deck",
+   "lines": [
+    {
+     "id": "3z0",
+     "text": "מִפְרָס שָׁחוֹר! קָרוֹב! כּוּלָּם לַסִּיפּוּן!"
+    }
+   ]
+  },
+  {
+   "id": "E",
+   "direction": "danger is coming, low, quick and excited",
+   "lines": [
+    {
+     "id": "3a0",
+     "text": "זֹאת הַסְּפִינָה שֶׁל סְעָרָה, מַלְכַּת הַפִּירָאטִים. הִיא מְחַפֶּשֶׂת אֶת הַתֵּיבָה הַזֹּאת כָּל הַחַיִּים."
+    }
+   ]
+  },
+  {
+   "id": "F",
+   "direction": "clear and lively instructions in the middle of a battle",
+   "lines": [
+    {
+     "id": "4b1",
+     "text": "מְכַוְּונִים לַמִּפְרָסִים, לֹא לָאֲנָשִׁים."
+    },
+    {
+     "id": "4c1",
+     "text": "תּוֹפְסִים חֶבֶל, וְעוֹזְבִים בְּדִיּוּק מֵעַל הַסְּפִינָה הַשְּׁחוֹרָה."
+    }
+   ]
+  },
+  {
+   "id": "G",
+   "direction": "two short answers, each said alone, whole, to its very last syllable",
+   "lines": [
+    {
+     "id": "3h3",
+     "text": "מִתַּחַת לַתּוּכִּי"
+    },
+    {
+     "id": "5p2",
+     "text": "יוּרִי וְהַתּוּכִּי"
+    }
+   ]
+  }
+ ]
+}
