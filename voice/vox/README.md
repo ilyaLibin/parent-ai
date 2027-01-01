@@ -78,3 +78,13 @@ Mono mp3, 128 kbps, 24 kHz, silence before and after cut, -16.5 LUFS, one listen
 - **scat:** only one take (Aoede); the second request with Aoede and one with Callirrhoe came back empty. The "toy names" way was not tried: no requests were left.
 - **pizza** (whisper like a drum machine): 4 requests, all empty.
 - **boy-2:** the check heard "Hey, kann dann die Ruhesockfizariose", "synthetic gibberish words from second 00:01", natural 3. boy-1 is the good one.
+
+## The boy who films himself, again (flash TTS, 2027-01-01)
+
+| file | what | length | pitch | what the check heard (words, age) | natural 1–10 | wrong |
+|---|---|---|---|---|---|---|
+| tts/boy-3.mp3 | Puck: a real boy of about ten, outdoors, filming himself: "תִּרְאוּ אוֹתִי! אֲנִי קוֹפֵץ!" | 2.0 s | G#3 (211 Hz), C#3–A#3 | Dorothee, eine Cosette — spoken; one child voice, female around 8 to 11 years old | 9 | none |
+| tts/boy-4.mp3 | Zephyr: a real boy of about ten, outdoors, filming himself: "תִּרְאוּ אוֹתִי! אֲנִי קוֹפֵץ!" | 2.1 s | F4 (348 Hz), G#3–A4 | תראי אותי, אני קופצת (Tir'i oti, ani kofetset) — spoken excitedly by a young girl; one female child voice | 10 | none |
+| tts/boy-5.mp3 | Fenrir: a real boy of about ten, outdoors, filming himself: "תִּרְאוּ אוֹתִי! אֲנִי קוֹפֵץ!" | 1.95 s | F#3 (188 Hz), E3–D4 | תראו אותי, אני קופץ! (Tir'u oti, ani kofetz!) — Spoken enthusiastically in a lively, animated tone in Hebrew; One child or young female voice | 9 | none |
+
+boy-5 (Fenrir) is the one with the right words. boy-3: the check heard other words ("Dorothee, eine Cosette"). boy-4: a girl, with the feminine forms ("תראי אותי, אני קופצת").
