@@ -41,6 +41,21 @@ Pitch: median of a rough autocorrelation estimate, with the range of the middle 
 | vocalset/male1-row_straight.mp3 | excerpt 'Row, row, row your boat', straight | 15.1 s | G3 (195 Hz), E3–C4 | m1_row_straight.wav |
 | vocalset/male1-row_vibrato.mp3 | excerpt 'Row, row, row your boat', vibrato | 15.3 s | F3 (174 Hz), D3–C4 | m1_row_vibrato.wav |
 
-**Licence:** Creative Commons Attribution 4.0 International (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/ — you may share and adapt the material for any purpose, even commercially, as long as you give appropriate credit, provide a link to the licence, and indicate if changes were made.
+**Licence:** (full text: vocalset/LICENSE-CC-BY-4.0.txt) Creative Commons Attribution 4.0 International (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/ — you may share and adapt the material for any purpose, even commercially, as long as you give appropriate credit, provide a link to the licence, and indicate if changes were made.
 
 **Attribution:** Singing voices from *VocalSet: A Singing Voice Dataset* by Julia Wilkins, Prem Seetharaman, Alison Wahl and Bryan Pardo (Northwestern University), 2018, https://zenodo.org/records/1442513, licensed CC BY 4.0. Changes: converted to mono mp3.
+
+## B–D. Flash TTS (gemini-2.5-flash-preview-tts), one request per take
+
+Mono mp3, 128 kbps, 24 kHz (the model's own rate), silence before the first and after the last sound cut, -16.5 LUFS. The listening check is gemini-3.8-flash, asked once per take what it hears, without being told what it should be.
+
+| file | what | length | pitch (median, range) | what the check heard | natural 1–10 | wrong |
+|---|---|---|---|---|---|---|
+| tts/stadium-Puck-1.mp3 | B. Puck, stadium calls "הֵיי! … אוֹ! … לָה לָה לָה! … כֵּן!", take 1 | 6.79 s | G4 (381 Hz), G2–A4 | Hey, Oh, La la la, Ken — spoken and playfully sung/chanted vocalizations; single male voice; 4 calls | 9 | none |
+| tts/stadium-Puck-2.mp3 | B. Puck, stadium calls, take 2 | 6.89 s | D4 (296 Hz), C3–D5 | Words and syllables: 'Hey', 'Oh', 'La-la-la', and 'Can'. — Spoken and melodically sung exclamations.; One female voice.; 4 distinct calls. | 7 | Slight artificial isolation and abrupt endings between words around seconds 00:02 and 00:05. |
+| tts/beatbox-Puck-6.mp3 | C. Puck, mouth drums: boom ×2, ts ×2, ka ×2, then a beat (text בּוּם / טְס / קָה) | 8.53 s | C#3 (138 Hz), G2–A#4 | Vocal beatboxing featuring isolated 'boom', 'ts', and 'ka' sounds followed by a continuous rhythmic drum beat pattern. — Vocal drum sounds/mouth beatboxing; One voice; Approximately 22 distinct hits | 7 | None; audio remains clear with no evident robotic glitches or cutoffs. |
+
+**Not there:**
+- **B, jazz scat** ("דוּ בִּי דוּ בָּה…"): 5 requests (Gacrux ×4, Sulafat ×1), every answer came back empty (finishReason OTHER, no audio).
+- **C, beatbox** with the direction as written (kick P / hi-hat TS / snare K): 5 requests (Puck ×4, Fenrir ×1), all empty. The one take here came from a plainer direction ("a boy imitates drums with his mouth") and the syllables בּוּם / טְס / קָה. Probably these are those syllables said short and rhythmic, not real drum sounds — listen before using it.
+- **D, crowd:** 2 takes, both one voice (the check: "one voice"), so not pushed, as agreed: the crowd is made from copies. stadium-Puck-1/2 can serve for that.
