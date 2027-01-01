@@ -59,3 +59,22 @@ Mono mp3, 128 kbps, 24 kHz (the model's own rate), silence before the first and 
 - **B, jazz scat** ("דוּ בִּי דוּ בָּה…"): 5 requests (Gacrux ×4, Sulafat ×1), every answer came back empty (finishReason OTHER, no audio).
 - **C, beatbox** with the direction as written (kick P / hi-hat TS / snare K): 5 requests (Puck ×4, Fenrir ×1), all empty. The one take here came from a plainer direction ("a boy imitates drums with his mouth") and the syllables בּוּם / טְס / קָה. Probably these are those syllables said short and rhythmic, not real drum sounds — listen before using it.
 - **D, crowd:** 2 takes, both one voice (the check: "one voice"), so not pushed, as agreed: the crowd is made from copies. stadium-Puck-1/2 can serve for that.
+
+## Spoken syllables and calls (flash TTS, 2027-01-01, second round)
+
+Mono mp3, 128 kbps, 24 kHz, silence before and after cut, -16.5 LUFS, one listening check per take (gemini-3.8-flash, not told what it is).
+
+| file | what | length | pitch (median, range) | sounds / silences | what the check heard | natural 1–10 | wrong |
+|---|---|---|---|---|---|---|---|
+| tts/scat-1.mp3 | a. scat syllables דוּ. בִּי. בָּה. דִי. וָואה. שׁוּ. דָה. בָּאפּ. (Aoede), spoken, each alone | 19.43 s | D#3 (158 Hz), D3–A#3 | 8 sound groups, silences [2.24, 2.22, 2.19, 2.32, 2.39, 2.24, 2.36] s | A female voice articulates separate syllables spaced with silence: 'do', 'be', 'ba', 'de', 'wa', 'shoo', 'da', 'ba'. — spoken nonsense syllables; one female voice; 8 | 9 | none |
+| tts/boy-1.mp3 | b. Puck as a boy of ten filming himself: "הֵיי, כָּאן דָּן! תִּרְאוּ אֵיזוֹ קְפִיצָה אֲנִי עוֹשֶׂה!" | 3.18 s | F#3 (188 Hz), G#2–G4 | 5 sound groups, silences [0.14, 0.24, 0.1, 0.07] s | Hey, Candan, tir'u eize kfitza ani ose (Hebrew for: Hey Candan, look what a jump I am doing) — Spoken child-directed Hebrew speech with excited, animated delivery; Single voice, youthful or female; Three short conversational phrases spoken continuously | 7 | None observed; the audio is clean without audible clicks, robotic distortion, or clipping |
+| tts/boy-2.mp3 | b. Puck as a boy of ten filming himself: "הֵיי, כָּאן דָּן! תִּרְאוּ אֵיזוֹ קְפִיצָה אֲנִי עוֹשֶׂה!" | 2.63 s | F3 (178 Hz), A2–D#4 | 3 sound groups, silences [0.08, 0.21] s | Hey, kann dann die Ruhesockfizariose — spoken; one female voice; 1 sentence | 3 | Decomposes into unnatural, synthetic gibberish words from second 00:01 to the end. |
+| tts/teen-1.mp3 | c. Puck as a boy of fourteen, voice breaking: "הֵיי אִמָּא, אֲנִי הוֹלֵךְ לַמִּגְרָשׁ!" | 5.35 s | C3 (131 Hz), G#2–C#4 | 4 sound groups, silences [0.24, 0.69, 0.15] s | היי אמא אני הולך למגרש — Spoken Hebrew words with unnatural deliberate pauses between each word; One male voice; 5 separate words | 5 | Segmented, robotic cadence with prolonged gaps between words from 00:00 to 00:05 |
+| tts/teen-2.mp3 | c. Puck as a boy of fourteen, voice breaking: "הֵיי אִמָּא, אֲנִי הוֹלֵךְ לַמִּגְרָשׁ!" | 3.2 s | B2 (125 Hz), G#2–A#4 | 4 sound groups, silences [0.08, 0.34, 0.08] s | Hey, ima, ani holech lamigrash — spoken; one voice; 1 sentence | 6 | Slightly robotic TTS inflection across 00:01-00:03 |
+| tts/hey-1.mp3 | e. Puck greets a stadium: "הֵיי! ... אוֹ־הוֹ! ... לָה־לָה־לָה!" | 7.44 s | B3 (242 Hz), C3–G#4 | 4 sound groups, silences [1.27, 1.26, 0.08] s | Hey, Uh-oh, La-la-la — sung vocalizations with melodic intonation; one male voice; 3 separate calls | 10 | none |
+| tts/hey-2.mp3 | e. Puck greets a stadium: "הֵיי! ... אוֹ־הוֹ! ... לָה־לָה־לָה!" | 8.03 s | A#3 (235 Hz), F3–D#4 | 3 sound groups, silences [1.62, 1.6] s | Hey, Oh, La la la — sung; one voice; 3 | 9 | none |
+
+**Missing:**
+- **scat:** only one take (Aoede); the second request with Aoede and one with Callirrhoe came back empty. The "toy names" way was not tried: no requests were left.
+- **pizza** (whisper like a drum machine): 4 requests, all empty.
+- **boy-2:** the check heard "Hey, kann dann die Ruhesockfizariose", "synthetic gibberish words from second 00:01", natural 3. boy-1 is the good one.
