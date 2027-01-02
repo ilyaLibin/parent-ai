@@ -110,3 +110,17 @@ Not taken:
 | grass_dry | Poly Haven `withered_grass` | dry grass on soil |
 | forest_floor_pine | Poly Haven `forrest_ground_03` | pine needles, soil |
 | lawn | ambientCG `Grass004` | green lawn |
+
+## overture/ — Overture Maps, release 2026-12-16.0
+
+- Source: Overture Maps Foundation, release `2026-12-16.0` (the latest; `releases list`), fetched with the Python package `overturemaps download --bbox=34.9665,32.7905,34.9890,32.8050 -f geojson` (reads the public GeoParquet on s3://overturemaps-us-west-2). Script for trimming: `scripts/overture.py`.
+- Date: 2027-01-02
+- Licences: buildings ODbL 1.0 (data from OpenStreetMap and Microsoft ML Buildings); places CDLA-Permissive-2.0 (Meta, Microsoft and others; each feature's `sources` names its dataset and licence).
+- Attribution: "© OpenStreetMap contributors, Microsoft, Meta, Overture Maps Foundation" (see https://docs.overturemaps.org/attribution/)
+
+| file | records | notes |
+|---|---|---|
+| buildings.geojson | 1608 | 1498 from OSM, 110 from Microsoft ML Buildings (footprints OSM lacks). All properties kept. With num_floors 22, height 1, roof_shape 5, names 20, class 261; **no** facade_color / facade_material / roof_color / roof_material here — Overture just repeats OSM's sparse tags. |
+| places.geojson | 571 (of 708) | names, categories/taxonomy, confidence (378 with ≥ 0.5), addresses, websites, brand, sources. Dropped: phones, emails, socials, and 137 places that are likely one person (doctors, lawyers, therapists, beauty/hair, agents, tutors… by category, or Dr./עו"ד/רו"ח in the name). |
+| building_part | 0 | none in the area — no file |
+| address | 0 | Overture's address theme has no Israeli data — no file |
