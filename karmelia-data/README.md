@@ -135,3 +135,21 @@ Not taken:
 - `trees.json`: **10097** tree tops, `[[lon, lat, height_m], ...]`, 6 decimals, sorted tallest first. Method: Gaussian blur σ 0.7 px, local maxima in a 3 m radius, height ≥ 2.5 m, then greedy by height keeping tops ≥ 3 m apart. Heights: median 7 m, 90th percentile 12 m, max 24 m (whole metres — the source is integer).
 - `canopy/canopy_height.png`: the crop, 2098 × 1609, 8-bit grey, value = metres (so it looks almost black; multiply ×10 to view). `canopy/canopy_height.json` has the bounds (WGS84 and EPSG:3857). Rows/columns are on the Web Mercator grid, not plain lat/lon degrees.
 - Caveats: it is a model from satellite images, not lidar. Dense wadi forest shows as a smooth blob, so tops there are spaced by the 3 m rule rather than real crowns. A mosaic seam is visible as a straight north–south step in the south-east part of the crop. Tall building edges can now and then give a false "tree" next to a wall.
+
+## photos/ — reference photos of the houses
+
+- Use: only as a look reference for the houses (materials, balconies, windows). Each photo keeps its own licence; if a picture is shown or reused, credit its author and licence from `photos.json`.
+- Date: 2027-01-02. Scripts: `scripts/photos/` (Commons search, thumbnail sheets, final resize/blur).
+- `photos.json`: file, lat, lon (from Commons, camera or object position), compass (none of them has one: null), author, licence, licence_url, page URL, title, date taken, whether something was blurred.
+- Records: **40 images**, all from Wikimedia Commons, longest side 1000 px. Licences: CC BY-SA 3.0 / CC BY-SA 4.0 (one public domain). Attribution: "<author>, <licence>, via Wikimedia Commons" (page URL in the JSON). One author's Commons name is an e-mail address; it is written as `Eneemann (Wikimedia Commons user)`.
+- Chosen by eye from thumbnail sheets: apartment houses and villas (Moshli's houses on Mahanayim, Guttel Levine house, 1950s blocks on HaNassi / HaZevi, the bank building on Moriah), the Templer / Arab-style stone houses (Beit Hecht, Keller house, the former Herzliya hotel on Keller/Habroshim), rubble-stone walls on HaZevi, and houses next to the Kababir mosque. Most are in the north-east part of the box (Carmel Center edge and Kababir), because Commons has almost nothing from the middle of Karmelia itself.
+- Privacy: every picture was looked at. Readable car plates (12), a few faces of passers-by and a phone number on a sign were blurred by hand (`blurred` field). Pictures of events, people, interiors were left out.
+
+Street photos in the box, per source:
+
+| source | photos in the area | used |
+|---|---|---|
+| Wikimedia Commons (geosearch, all geotagged files) | 661 (incl. Category:Carmeliya) — but mostly landmarks, Nahal Siah, the mosque, Wikimania 2011 | 40 |
+| Panoramax (api.panoramax.xyz `/api/search?bbox=`) | 0 (none even in a larger Haifa box; the API works, checked elsewhere) | 0 |
+| KartaView (api.kartaview.org, CC BY-SA 4.0) | 23, in 2 sequences (2022, 2023), all dash-cam frames on the main roads / Carmel tunnels, no house facades | 0 |
+| Mapillary | not tried: no token in the environment | — |
