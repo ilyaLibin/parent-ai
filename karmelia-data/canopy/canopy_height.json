@@ -1,0 +1,21 @@
+{
+ "png": "canopy_height.png",
+ "crs": "EPSG:3857 pixel grid (rows/cols are Web Mercator, evenly spaced in metres)",
+ "value": "canopy height in metres (0-255, 1 m steps)",
+ "width": 2098,
+ "height": 1609,
+ "bounds_wgs84": {
+  "west": 34.9664998,
+  "south": 32.7904945,
+  "east": 34.9890089,
+  "north": 32.8050053
+ },
+ "bounds_epsg3857": [
+  3892452.953165842,
+  3867528.5103020407,
+  3894958.6544993157,
+  3869450.1849662727
+ ],
+ "pixel_m_3857": 1.1943285669558747,
+ "pixel_m_ground": 1.004
+}

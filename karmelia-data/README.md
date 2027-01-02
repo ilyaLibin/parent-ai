@@ -124,3 +124,14 @@ Not taken:
 | places.geojson | 571 (of 708) | names, categories/taxonomy, confidence (378 with ≥ 0.5), addresses, websites, brand, sources. Dropped: phones, emails, socials, and 137 places that are likely one person (doctors, lawyers, therapists, beauty/hair, agents, tutors… by category, or Dr./עו"ד/רו"ח in the name). |
 | building_part | 0 | none in the area — no file |
 | address | 0 | Overture's address theme has no Israeli data — no file |
+
+## trees.json + canopy/ — Meta / WRI canopy height
+
+- Source used: **v2** (newer), https://dataforgood-fb-data.s3.amazonaws.com/forests/v2/global/dinov3_global_chm_v2_ml3/chm/1221122213.tif (AWS Open Data, bucket `dataforgood-fb-data`; quadkey tile z10; EPSG:3857, 1.194 m pixels = 1.0 m on the ground here, uint8 metres).
+  Also checked v1, `forests/v1/alsgedi_global_v6_float/chm/122112221.tif`: it sees almost no trees here (2% of pixels ≥ 2.5 m, 3366 tops, max 21 m) while v2 shows the street trees around each building and the pine/oak wadis (27% ≥ 2.5 m), so v2 is the one saved.
+- Licence: CC BY 4.0
+- Attribution: "Meta and World Resources Institute (WRI). 2024/2025. High Resolution Canopy Height Maps (CHM v2). Source imagery © Maxar (Vivid2). Accessed 2027-01-02 from https://registry.opendata.aws/dataforgood-fb-forests. CC BY 4.0"
+- Date: 2027-01-02. Script: `scripts/trees.py` (`python trees.py <tif> <outdir> <suffix>`).
+- `trees.json`: **10097** tree tops, `[[lon, lat, height_m], ...]`, 6 decimals, sorted tallest first. Method: Gaussian blur σ 0.7 px, local maxima in a 3 m radius, height ≥ 2.5 m, then greedy by height keeping tops ≥ 3 m apart. Heights: median 7 m, 90th percentile 12 m, max 24 m (whole metres — the source is integer).
+- `canopy/canopy_height.png`: the crop, 2098 × 1609, 8-bit grey, value = metres (so it looks almost black; multiply ×10 to view). `canopy/canopy_height.json` has the bounds (WGS84 and EPSG:3857). Rows/columns are on the Web Mercator grid, not plain lat/lon degrees.
+- Caveats: it is a model from satellite images, not lidar. Dense wadi forest shows as a smooth blob, so tops there are spaced by the 3 m rule rather than real crowns. A mosaic seam is visible as a straight north–south step in the south-east part of the crop. Tall building edges can now and then give a false "tree" next to a wall.
