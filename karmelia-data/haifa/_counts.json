@@ -1,0 +1,58 @@
+{
+ "blg_shimur": [
+  142,
+  "blg_shimur/gis.geojson"
+ ],
+ "bus_stops": [
+  85,
+  "bus-stops/data.geojson"
+ ],
+ "community_centers": [
+  0,
+  "community_centers/data.geojson"
+ ],
+ "defi": [
+  17,
+  "defi/defi.geojson"
+ ],
+ "education": [
+  22,
+  "education/gis.geojson"
+ ],
+ "neighborhood": [
+  10,
+  "neighborhood/gis.geojson"
+ ],
+ "parkinglots": [
+  2,
+  "parkinglots/data.geojson"
+ ],
+ "public_gardens": [
+  37,
+  "public_gardens/gis.geojson"
+ ],
+ "recycle_bins": [
+  152,
+  "recycle_bins/gis.geojson"
+ ],
+ "streets": [
+  105,
+  "streets/gis.geojson"
+ ],
+ "surveyvegetation": [
+  22,
+  "surveyvegetation/gis.geojson"
+ ],
+ "haifa_trail": [
+  4,
+  "haifa_trail/haifa_trail.zip (SHP, ITM)"
+ ],
+ "library": [
+  0,
+  "library/library.zip (SHP, ITM)"
+ ],
+ "hydrants": [
+  62,
+  "hydrant-location/hydrant.xlsx (2724 rows, addresses only; 63 matched to an OSM address anywhere in the OSM extract)"
+ ]
+}

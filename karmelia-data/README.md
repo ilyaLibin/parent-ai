@@ -55,3 +55,35 @@ So OSM gives footprints and addresses, but almost no heights/levels/colours: tak
 - Date: 2027-01-02
 - Records: grid of 58 rows × 87 columns, 1 arc-second (≈ 31 m N–S, ≈ 26 m E–W), the area plus 2 cells of margin. Heights 26.6–315.4 m (EGM2008). JSON: `west`, `north`, `dlon`, `dlat`, `heights[row][col]`, rows north → south.
 - Comparison with Terrarium z14 at 504 points: Copernicus − Terrarium = mean +0.4 m, std 3.7 m, max 13 m. The two agree; Copernicus is newer (TanDEM-X 2011–2015) and cleaner than SRTM, so it is a little better, but **both are surface models at ~30 m** (GLO-30 is a DSM: roofs and tree crowns are in it, smoothed). Use it for the ground shape and do not stack building heights on top of local bumps. The Terrarium z14 PNG (≈ 8 m pixels) is just resampled ~30 m data, not finer detail.
+
+## haifa/ — Haifa municipality open data
+
+- Portal: https://haifa.datacity.org.il (CKAN; `package_show?id=<id>`; files are served from https://opendata.haifa.muni.il/dataset/...)
+- Date: 2027-01-02. Script: `scripts/haifa.py`.
+- All output is GeoJSON in WGS84. ITM (EPSG:2039) sources were converted with pyproj. Kept: features that touch the area (shapely intersects), so polygons and lines reach past it.
+- Dropped for privacy: every field about a person or a phone (director/manager names, phones, fax, e-mail, contact name/phone, surveyor names in `blg_shimur`, editor names in `streets`, AED photos). The community centre field `שם` was dropped because it held a manager's name.
+- `haifa/karmelia_polygon`: the neighbourhood polygon `כרמליה` is in `neighborhood.geojson` (bounds 34.969, 32.7924, 34.9841, 32.8028).
+
+| file | portal id | format used | licence | features in the area |
+|---|---|---|---|---|
+| blg_shimur.geojson (buildings listed for preservation, polygons) | blg_shimur | GeoJSON | ODbL | 142 |
+| bus_stops.geojson | bus-stops | GeoJSON (copy of data.gov.il `bus_stops`) | data.gov.il "Other (Open)" | 85 |
+| defi.geojson (public defibrillators) | defi | GeoJSON (copy of data.gov.il `defi`) | data.gov.il "Other (Open)" | 17 |
+| education.geojson (schools + kindergartens) | education | GeoJSON | ODbL | 22 |
+| neighborhood.geojson | neighborhood | GeoJSON (WGS84 version) | ODbL | 10 |
+| parkinglots.geojson | parkinglots | GeoJSON (copy of data.gov.il `parkinglots`) | data.gov.il "Other (Open)" | 2 |
+| public_gardens.geojson (points) | public_gardens | GeoJSON | ODbL | 37 |
+| recycle_bins.geojson | recycle_bins | GeoJSON | ODbL | 152 |
+| streets.geojson (centrelines, Hebrew/English/Arabic names) | streets | GeoJSON | ODbL | 105 |
+| surveyvegetation.geojson (vegetation survey polygons, dominant species) | surveyvegetation | GeoJSON | ODbL | 22 |
+| haifa_trail.geojson (Haifa Trail sections) | haifa_trail | SHP (ITM, no GeoJSON offered) | ODbL | 4 |
+| hydrants.geojson | hydrant-location | XLSX — addresses only, no coordinates | ODbL | 62 (placed by matching street + number to OSM addresses; approximate) |
+| community_centers.geojson | community_centers | GeoJSON | ODbL | 0 (none in the area) |
+| library.geojson | library | SHP (ITM) | ODbL | 0 (none in the area) |
+
+Attribution: "Contains information from the Haifa Municipality open data portal (opendata.haifa.muni.il), made available under the ODbL" — and for bus stops / defibrillators / parking lots "Source: data.gov.il (Government of Israel)".
+
+Not taken:
+- `schools` and `kindergarten`: copies of data.gov.il layers with **no licence stated** on either portal, so left out. The ODbL `education` layer covers the same schools and kindergartens.
+- `games`: not data — only a link to the Sammy Ofer stadium's match schedule page.
+- `data.gov.il "Other (Open)"` is not one of the named licences; the three files under it are kept apart in the table above so they can be dropped if needed.
