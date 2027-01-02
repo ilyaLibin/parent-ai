@@ -1,0 +1,21 @@
+{
+"name": "afifon_more",
+"style": "tale",
+"pace": 10,
+"takes": 1,
+"say": "נוֹעָה = NO-a (girl), אִיתָמָר = i-ta-MAR (boy), עֲפִיפוֹן = a-fi-FON, מִטְרִיָּיה = mit-ri-YA, הֵבַנְתֶּם = he-VAN-tem, מְצָאתֶם = me-TZA-tem, הוֹכָחָה = ho-cha-CHA, נִיחוּשׁ = ni-CHUSH, תְּנַחֲשׁוּ = te-na-cha-SHU, קִשְׁרוּ = kish-RU, הֶאֱשַׁמְתִּי = he-e-SHAM-ti, קוֹרְקִינֶט = kor-ki-NET",
+"parts": [
+{
+"id": "T17",
+"direction": "a hand on the shoulder of a child who hurries. friendly, a smile, not strict",
+"lines": [
+{
+"id": "z1.0",
+"text": "רֶגַע, רֶגַע. קוֹדֶם קוֹרְאִים, וְאַחַר כָּךְ לוֹחֲצִים."
+}
+]
+}
+],
+"model": "gemini-2.5-flash-preview-tts",
+"voice": "Sulafat"
+}
