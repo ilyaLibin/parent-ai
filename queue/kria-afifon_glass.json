@@ -1,0 +1,47 @@
+{
+ "name": "afifon_glass",
+ "style": "tale",
+ "pace": 10,
+ "takes": 1,
+ "say": "נוֹעָה = NO-a (girl), אִיתָמָר = i-ta-MAR (boy), עֲפִיפוֹן = a-fi-FON, מִטְרִיָּיה = mit-ri-YA, הֵבַנְתֶּם = he-VAN-tem, מְצָאתֶם = me-TZA-tem, הוֹכָחָה = ho-cha-CHA, נִיחוּשׁ = ni-CHUSH, תְּנַחֲשׁוּ = te-na-cha-SHU, קִשְׁרוּ = kish-RU, הֶאֱשַׁמְתִּי = he-e-SHAM-ti, קוֹרְקִינֶט = kor-ki-NET, הַזְּכוּכִית הַמַּגְדֶּלֶת = ha-zchu-CHIT ha-mag-DE-let",
+ "parts": [
+  {
+   "id": "T4",
+   "direction": "calm, she gives a task and leaves room to read. then short and kind, never strict",
+   "lines": [
+    {
+     "id": "d.0",
+     "text": "קִרְאוּ, וּמִצְאוּ: מִי הָיָה בַּמָּקוֹם הַמְּסוּמָּן?"
+    },
+    {
+     "id": "d.1",
+     "text": "מִילָּה קָשָׁה? לַחֲצוּ עַל הַזְּכוּכִית הַמַּגְדֶּלֶת, וְאָז עַל הַמִּילָּה."
+    },
+    {
+     "id": "d1.0",
+     "text": "חַפְּשׂוּ בַּדַּף: מִי הָיָה דַּוְוקָא כָּאן?"
+    },
+    {
+     "id": "d2.0",
+     "text": "לֹא כָּאן. מָה כָּתוּב עַל הַמָּקוֹם הַזֶּה?"
+    },
+    {
+     "id": "d9.0",
+     "text": "בְּדִיּוּק כְּמוֹ שֶׁכָּתוּב."
+    }
+   ]
+  },
+  {
+   "id": "T18",
+   "direction": "short, light, she points with a finger",
+   "lines": [
+    {
+     "id": "z2.0",
+     "text": "עַכְשָׁיו לַחֲצוּ עַל הַמִּילָּה."
+    }
+   ]
+  }
+ ],
+ "model": "gemini-2.5-flash-preview-tts",
+ "voice": "Sulafat"
+}
