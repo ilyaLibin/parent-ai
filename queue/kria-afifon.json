@@ -1,0 +1,719 @@
+{
+"name": "afifon",
+"style": "tale",
+"pace": 10,
+"takes": 1,
+"say": "נוֹעָה = NO-a (girl), אִיתָמָר = i-ta-MAR (boy), עֲפִיפוֹן = a-fi-FON, מִטְרִיָּיה = mit-ri-YA, הֵבַנְתֶּם = he-VAN-tem, מְצָאתֶם = me-TZA-tem, הוֹכָחָה = ho-cha-CHA, נִיחוּשׁ = ni-CHUSH, תְּנַחֲשׁוּ = te-na-cha-SHU, קִשְׁרוּ = kish-RU, הֶאֱשַׁמְתִּי = he-e-SHAM-ti, קוֹרְקִינֶט = kor-ki-NET",
+"parts": [
+{
+"id": "T1",
+"direction": "a whisper to a friend: look, and say nothing. after the long quiet a small smile: you already know something",
+"lines": [
+{
+"id": "a.0",
+"text": "הִסְתַּכְּלוּ. אַף אֶחָד לֹא אוֹמֵר כְּלוּם. …"
+},
+{
+"id": "a.2",
+"text": "אֲבָל אַתֶּם כְּבָר יוֹדְעִים מַשֶּׁהוּ. …"
+}
+]
+},
+{
+"id": "T2",
+"direction": "a riddle. then two friendly surprised answers to a wrong guess. then a discovery, and proud of the child",
+"lines": [
+{
+"id": "b.0",
+"text": "מָה קוֹרֶה בַּחוּץ? לַחֲצוּ עַל הַחַלּוֹן הַנָּכוֹן."
+},
+{
+"id": "b1.0",
+"text": "שֶׁמֶשׁ? אָז לָמָּה הַמִּטְרִיָּיה רְטוּבָה?"
+},
+{
+"id": "b2.0",
+"text": "לַיְלָה? אוּלַי. אֲבָל תִּרְאוּ מָה יֵשׁ לוֹ בַּיָּד."
+},
+{
+"id": "b9.0",
+"text": "גֶּשֶׁם!"
+},
+{
+"id": "b9.1",
+"text": "אַף אֶחָד לֹא סִיפֵּר לָכֶם. רְאִיתֶם רֶמֶז, וְהֵבַנְתֶּם לְבַד."
+}
+]
+},
+{
+"id": "T3",
+"direction": "a detective story begins. happy about the kite, then suddenly quiet: it is gone. then a small challenge, with a wink: this time I do not read, you do",
+"lines": [
+{
+"id": "c.0",
+"text": "בַּלָּשִׁים עוֹשִׂים אֶת זֶה גַּם עִם מִילִּים."
+},
+{
+"id": "c.1",
+"text": "לְנוֹעָה הָיָה עֲפִיפוֹן, בְּבֵית הָעֵץ. …"
+},
+{
+"id": "c.3",
+"text": "וְהַבּוֹקֶר הוּא נֶעֱלַם. …"
+},
+{
+"id": "c.5",
+"text": "כָּל מָה שֶׁיּוֹדְעִים כָּתוּב כָּאן."
+},
+{
+"id": "c.6",
+"text": "אֲבָל הַפַּעַם אֲנִי לֹא מַקְרִיאָה. הַפַּעַם אַתֶּם קוֹרְאִים. …"
+}
+]
+},
+{
+"id": "T4",
+"direction": "calm, she gives a task and leaves room to read. then short and kind, never strict",
+"lines": [
+{
+"id": "d.0",
+"text": "קִרְאוּ, וּמִצְאוּ: מִי הָיָה בַּמָּקוֹם הַמְּסוּמָּן?"
+},
+{
+"id": "d.1",
+"text": "מִילָּה קָשָׁה? לַחֲצוּ עָלֶיהָ לְחִיצָה אֲרוּכָּה, וַאֲנִי אֶעֱזוֹר."
+},
+{
+"id": "d1.0",
+"text": "חַפְּשׂוּ בַּדַּף: מִי הָיָה דַּוְוקָא כָּאן?"
+},
+{
+"id": "d2.0",
+"text": "לֹא כָּאן. מָה כָּתוּב עַל הַמָּקוֹם הַזֶּה?"
+},
+{
+"id": "d9.0",
+"text": "בְּדִיּוּק כְּמוֹ שֶׁכָּתוּב."
+}
+]
+},
+{
+"id": "T5",
+"direction": "curious, a little secret. do not guess! then the answers to wrong touches: amused, each one a real question, not a scolding",
+"lines": [
+{
+"id": "e.0",
+"text": "מִישֶׁהוּ מֵהֶם הָיָה בַּמַּיִם. מִי?"
+},
+{
+"id": "e.1",
+"text": "אַל תְּנַחֲשׁוּ. לַחֲצוּ עַל הַמִּשְׁפָּט שֶׁמּוֹכִיחַ."
+},
+{
+"id": "e1.0",
+"text": "זֶה מְסַפֵּר עַל הָעֲפִיפוֹן. אֲנַחְנוּ מְחַפְּשִׂים יֶלֶד רָטוֹב."
+},
+{
+"id": "e3.0",
+"text": "נָכוֹן, מִישֶׁהוּ רָטוֹב עָבַר כָּאן. אֲבָל מִי?"
+},
+{
+"id": "e4.0",
+"text": "בַּחוּץ יָבֵשׁ. אָז מִי בְּכָל זֹאת רָטוֹב?"
+},
+{
+"id": "e5.0",
+"text": "הוּא תִּיקֵּן גַּלְגַּל. מִזֶּה נִרְטָבִים?"
+},
+{
+"id": "e6.0",
+"text": "הִיא חִיפְּשָׂה צִיפּוֹרִים. מִזֶּה נִרְטָבִים?"
+},
+{
+"id": "e8.0",
+"text": "הוּא אוֹמֵר שֶׁהִגִּיעַ עַכְשָׁיו. עַל מַיִם הוּא לֹא אוֹמֵר כְּלוּם."
+}
+]
+},
+{
+"id": "T6",
+"direction": "found it! then slowly, this is important",
+"lines": [
+{
+"id": "e9.0",
+"text": "מְצָאתֶם!"
+},
+{
+"id": "e9.1",
+"text": "לֹא כָּתוּב שֶׁאִיתָמָר הָיָה בַּמַּיִם. אֲבָל שֵׂיעָר לֹא מְטַפְטֵף סְתָם."
+}
+]
+},
+{
+"id": "T7",
+"direction": "a doubt: wait a moment. then short and friendly. at the end satisfied, one thing is solved and a new question is open",
+"lines": [
+{
+"id": "f.0",
+"text": "רֶגַע. אוּלַי סְתָם יָרַד עָלָיו גֶּשֶׁם?"
+},
+{
+"id": "f.1",
+"text": "מִצְאוּ אֶת הַמִּשְׁפָּט שֶׁאוֹמֵר שֶׁלֹּא."
+},
+{
+"id": "f1.0",
+"text": "זֶה לֹא מְסַפֵּר אֵיזֶה מֶזֶג אֲוִויר הָיָה."
+},
+{
+"id": "f3.0",
+"text": "אֵלֶּה שְׁלוּלִיּוֹת בִּפְנִים. וּמָה הָיָה בַּחוּץ?"
+},
+{
+"id": "f9.0",
+"text": "שֶׁמֶשׁ, וּשְׁבִיל יָבֵשׁ. אָז הוּא נִרְטַב בְּמָקוֹם אַחֵר."
+}
+]
+},
+{
+"id": "T8",
+"direction": "the teller, a little amused about Noa who is so sure",
+"lines": [
+{
+"id": "g.0",
+"text": "נוֹעָה כְּבָר בְּטוּחָה שֶׁהִיא יוֹדַעַת הַכֹּל."
+},
+{
+"id": "g.1",
+"text": "קִשְׁרוּ כָּל דָּבָר שֶׁהִיא אוֹמֶרֶת לַמִּשְׁפָּט שֶׁמּוֹכִיחַ אוֹתוֹ."
+}
+]
+},
+{
+"id": "T9",
+"direction": "three things that a girl says, Noa, each one more sure than the one before. the last one is angry",
+"lines": [
+{
+"id": "q1.0",
+"text": "הָעֲפִיפוֹן לֹא הָיָה בַּמָּקוֹם."
+},
+{
+"id": "q2.0",
+"text": "אִיתָמָר הָיָה בַּמַּיִם."
+},
+{
+"id": "q3.0",
+"text": "אִיתָמָר גָּנַב אֶת הָעֲפִיפוֹן!"
+}
+]
+},
+{
+"id": "T10",
+"direction": "the teller again, friendly and quick. a thread catches, or it falls",
+"lines": [
+{
+"id": "g1.0",
+"text": "הַחוּט לֹא נִתְפָּס. אֵיפֹה כָּתוּב שֶׁהָעֲפִיפוֹן לֹא שָׁם?"
+},
+{
+"id": "g2.0",
+"text": "דַּוְוקָא יֵשׁ! זֶה מַמָּשׁ כָּתוּב."
+},
+{
+"id": "g3.0",
+"text": "זֶה כָּתוּב."
+},
+{
+"id": "g4.0",
+"text": "מִזֶּה לֹא יוֹדְעִים שֶׁהוּא הָיָה בַּמַּיִם."
+},
+{
+"id": "g5.0",
+"text": "נָכוֹן, זֶה לֹא כָּתוּב. אֲבָל יֵשׁ רֶמֶז, וּכְבָר מְצָאתֶם אוֹתוֹ."
+},
+{
+"id": "g6.0",
+"text": "זֶה לֹא כָּתוּב. אֲבָל יוֹדְעִים, כִּי יֵשׁ רֶמֶז."
+}
+]
+},
+{
+"id": "T11",
+"direction": "thoughtful, she takes the side of the boy. nobody is scolded",
+"lines": [
+{
+"id": "g7.0",
+"text": "הוּא רָטוֹב. אֲבָל מִי שֶׁרָטוֹב, הוּא גַּנָּב?"
+},
+{
+"id": "g8.0",
+"text": "אוּלַי לֹא נָעִים לוֹ לְסַפֵּר מַשֶּׁהוּ. זֶה עוֹד לֹא אוֹמֵר שֶׁהוּא גַּנָּב."
+},
+{
+"id": "g10.0",
+"text": "הָעֲפִיפוֹן אֵינֶנּוּ. אֲבָל מִי אָמַר שֶׁגָּנְבוּ אוֹתוֹ?"
+},
+{
+"id": "g11.0",
+"text": "הַחוּט נוֹפֵל. כָּאן לֹא כָּתוּב שֶׁמִּישֶׁהוּ גָּנַב."
+}
+]
+},
+{
+"id": "T12",
+"direction": "quiet and clear. this is the heart of the story",
+"lines": [
+{
+"id": "g9.0",
+"text": "נָכוֹן, אֵין לָזֶה הוֹכָחָה."
+},
+{
+"id": "g9.1",
+"text": "זֶה רַק נִיחוּשׁ."
+}
+]
+},
+{
+"id": "T13",
+"direction": "gentle, he is a little ashamed. then the hints, light. then joy: here it is!",
+"lines": [
+{
+"id": "h.0",
+"text": "אִיתָמָר הוֹצִיא מֵהַכִּיס פֶּתֶק."
+},
+{
+"id": "h.1",
+"text": "קִרְאוּ, וּמִצְאוּ אֶת הָעֲפִיפוֹן."
+},
+{
+"id": "h1.0",
+"text": "כָּאן הוּא הָיָה קוֹדֶם. וּלְאָן אִיתָמָר לָקַח אוֹתוֹ?"
+},
+{
+"id": "h2.0",
+"text": "זֶה עֵץ, אֲבָל קָטָן. קִרְאוּ שׁוּב."
+},
+{
+"id": "h3.0",
+"text": "הַפֶּתֶק לֹא מְסַפֵּר עַל סַפְסָל."
+},
+{
+"id": "h9.0",
+"text": "הִנֵּה הוּא! כִּמְעַט יָבֵשׁ."
+}
+]
+},
+{
+"id": "T14",
+"direction": "so what really happened? then warm. then the voice of Noa, a little ashamed and glad",
+"lines": [
+{
+"id": "i.0",
+"text": "אָז מָה בֶּאֱמֶת קָרָה? …"
+},
+{
+"id": "i.2",
+"text": "אִיתָמָר לֹא לָקַח אֶת הָעֲפִיפוֹן. הוּא הִצִּיל אוֹתוֹ. …"
+},
+{
+"id": "i.4",
+"text": "וְנוֹעָה אָמְרָה: כִּמְעַט הֶאֱשַׁמְתִּי אוֹתְךָ סְתָם. תּוֹדָה! …"
+}
+]
+},
+{
+"id": "T15",
+"direction": "an invitation to read once more. hints, light",
+"lines": [
+{
+"id": "j.0",
+"text": "קִרְאוּ שׁוּב אֶת הַדַּף הָרִאשׁוֹן."
+},
+{
+"id": "j.1",
+"text": "אֵיזֶה מִשְׁפָּט הָיָה רֶמֶז כָּל הַזְּמַן, וְלֹא שַׂמְנוּ לֵב?"
+},
+{
+"id": "j1.0",
+"text": "חִשְׁבוּ: אֵיךְ הָעֲפִיפוֹן יָצָא הַחוּצָה?"
+},
+{
+"id": "j3.0",
+"text": "אֶת הַשְּׁלוּלִיּוֹת כְּבָר פָּתַרְנוּ. אֵיךְ הָעֲפִיפוֹן יָצָא הַחוּצָה?"
+},
+{
+"id": "j8.0",
+"text": "גַּם זֶה רֶמֶז! לֹא הָיָה לוֹ נָעִים לְסַפֵּר. אֲבָל יֵשׁ עוֹד אֶחָד."
+}
+]
+},
+{
+"id": "T16",
+"direction": "surprise: the window! then the secret of detectives, slowly, like something one gives as a present. the last sentence goes home with the child",
+"lines": [
+{
+"id": "j9.0",
+"text": "הַחַלּוֹן הָיָה פָּתוּחַ! כָּכָה הָרוּחַ נִכְנְסָה."
+},
+{
+"id": "j9.1",
+"text": "זֶה הַסּוֹד שֶׁל הַבַּלָּשִׁים: רֶמֶז מֵהַדַּף, וְעוֹד מָה שֶׁאֲנִי כְּבָר יוֹדֵעַ."
+},
+{
+"id": "j9.2",
+"text": "כָּכָה מְבִינִים גַּם מָה שֶׁלֹּא כָּתוּב."
+},
+{
+"id": "j9.3",
+"text": "וּבַסֵּפֶר שֶׁלָּכֶם: מִצְאוּ מַשֶּׁהוּ שֶׁלֹּא כָּתוּב, וּבְכָל זֹאת אַתֶּם יוֹדְעִים. סַפְּרוּ לְמִישֶׁהוּ בַּבַּיִת."
+}
+]
+},
+{
+"id": "W1",
+"direction": "single words for a child who asked how one word is read. each word alone, clear and friendly, falling tone like a full stop, at a normal speed and not stretched, and about a second of silence after each one. exactly as the vowel points say",
+"lines": [
+{
+"id": "w:הָעֲפִיפוֹן",
+"text": "הָעֲפִיפוֹן."
+},
+{
+"id": "w:שֶׁל",
+"text": "שֶׁל."
+},
+{
+"id": "w:נוֹעָה",
+"text": "נוֹעָה."
+},
+{
+"id": "w:הָיָה",
+"text": "הָיָה."
+},
+{
+"id": "w:תָּלוּי",
+"text": "תָּלוּי."
+},
+{
+"id": "w:תָּמִיד",
+"text": "תָּמִיד."
+},
+{
+"id": "w:בְּבֵית",
+"text": "בְּבֵית."
+},
+{
+"id": "w:הָעֵץ",
+"text": "הָעֵץ."
+},
+{
+"id": "w:לְיַד",
+"text": "לְיַד."
+},
+{
+"id": "w:הַחַלּוֹן",
+"text": "הַחַלּוֹן."
+},
+{
+"id": "w:הַבּוֹקֶר",
+"text": "הַבּוֹקֶר."
+},
+{
+"id": "w:הוּא",
+"text": "הוּא."
+},
+{
+"id": "w:לֹא",
+"text": "לֹא."
+}
+]
+},
+{
+"id": "W2",
+"direction": "single words for a child who asked how one word is read. each word alone, clear and friendly, falling tone like a full stop, at a normal speed and not stretched, and about a second of silence after each one. exactly as the vowel points say",
+"lines": [
+{
+"id": "w:שָׁם",
+"text": "שָׁם."
+},
+{
+"id": "w:וְהַחַלּוֹן",
+"text": "וְהַחַלּוֹן."
+},
+{
+"id": "w:פָּתוּחַ",
+"text": "פָּתוּחַ."
+},
+{
+"id": "w:עַל",
+"text": "עַל."
+},
+{
+"id": "w:הָרִצְפָּה",
+"text": "הָרִצְפָּה."
+},
+{
+"id": "w:הָיוּ",
+"text": "הָיוּ."
+},
+{
+"id": "w:שְׁלוּלִיּוֹת",
+"text": "שְׁלוּלִיּוֹת."
+},
+{
+"id": "w:קְטַנּוֹת",
+"text": "קְטַנּוֹת."
+},
+{
+"id": "w:מֵהַדֶּלֶת",
+"text": "מֵהַדֶּלֶת."
+},
+{
+"id": "w:עַד",
+"text": "עַד."
+},
+{
+"id": "w:בַּחוּץ",
+"text": "בַּחוּץ."
+},
+{
+"id": "w:זָרְחָה",
+"text": "זָרְחָה."
+},
+{
+"id": "w:הַשֶּׁמֶשׁ",
+"text": "הַשֶּׁמֶשׁ."
+}
+]
+},
+{
+"id": "W3",
+"direction": "single words for a child who asked how one word is read. each word alone, clear and friendly, falling tone like a full stop, at a normal speed and not stretched, and about a second of silence after each one. exactly as the vowel points say",
+"lines": [
+{
+"id": "w:וְהַשְּׁבִיל",
+"text": "וְהַשְּׁבִיל."
+},
+{
+"id": "w:יָבֵשׁ",
+"text": "יָבֵשׁ."
+},
+{
+"id": "w:עוֹמֶר",
+"text": "עוֹמֶר."
+},
+{
+"id": "w:יָשַׁב",
+"text": "יָשַׁב."
+},
+{
+"id": "w:הַנַּדְנֵדָה",
+"text": "הַנַּדְנֵדָה."
+},
+{
+"id": "w:וְתִיקֵּן",
+"text": "וְתִיקֵּן."
+},
+{
+"id": "w:גַּלְגַּל",
+"text": "גַּלְגַּל."
+},
+{
+"id": "w:קוֹרְקִינֶט",
+"text": "קוֹרְקִינֶט."
+},
+{
+"id": "w:תָּמָר",
+"text": "תָּמָר."
+},
+{
+"id": "w:יָשְׁבָה",
+"text": "יָשְׁבָה."
+},
+{
+"id": "w:עָנָף",
+"text": "עָנָף."
+},
+{
+"id": "w:גָּבוֹהַּ",
+"text": "גָּבוֹהַּ."
+},
+{
+"id": "w:וְחִיפְּשָׂה",
+"text": "וְחִיפְּשָׂה."
+}
+]
+},
+{
+"id": "W4",
+"direction": "single words for a child who asked how one word is read. each word alone, clear and friendly, falling tone like a full stop, at a normal speed and not stretched, and about a second of silence after each one. exactly as the vowel points say",
+"lines": [
+{
+"id": "w:צִיפּוֹרִים",
+"text": "צִיפּוֹרִים."
+},
+{
+"id": "w:בַּמִּשְׁקֶפֶת",
+"text": "בַּמִּשְׁקֶפֶת."
+},
+{
+"id": "w:אִיתָמָר",
+"text": "אִיתָמָר."
+},
+{
+"id": "w:עָמַד",
+"text": "עָמַד."
+},
+{
+"id": "w:הַסּוּלָּם",
+"text": "הַסּוּלָּם."
+},
+{
+"id": "w:וְהַשֵּׂיעָר",
+"text": "וְהַשֵּׂיעָר."
+},
+{
+"id": "w:שֶׁלּוֹ",
+"text": "שֶׁלּוֹ."
+},
+{
+"id": "w:טִפְטֵף",
+"text": "טִפְטֵף."
+},
+{
+"id": "w:לוֹ",
+"text": "לוֹ."
+},
+{
+"id": "w:הָעֵינַיִים",
+"text": "הָעֵינַיִים."
+},
+{
+"id": "w:אֲנִי",
+"text": "אֲנִי."
+},
+{
+"id": "w:בְּדִיּוּק",
+"text": "בְּדִיּוּק."
+},
+{
+"id": "w:הִגַּעְתִּי",
+"text": "הִגַּעְתִּי."
+}
+]
+},
+{
+"id": "W5",
+"direction": "single words for a child who asked how one word is read. each word alone, clear and friendly, falling tone like a full stop, at a normal speed and not stretched, and about a second of silence after each one. exactly as the vowel points say",
+"lines": [
+{
+"id": "w:אָמַר",
+"text": "אָמַר."
+},
+{
+"id": "w:הָרוּחַ",
+"text": "הָרוּחַ."
+},
+{
+"id": "w:הֵעִיפָה",
+"text": "הֵעִיפָה."
+},
+{
+"id": "w:אֶת",
+"text": "אֶת."
+},
+{
+"id": "w:לַגִּינָּה",
+"text": "לַגִּינָּה."
+},
+{
+"id": "w:מִתַּחַת",
+"text": "מִתַּחַת."
+},
+{
+"id": "w:לַמַּמְטֵרוֹת",
+"text": "לַמַּמְטֵרוֹת."
+},
+{
+"id": "w:רַצְתִּי",
+"text": "רַצְתִּי."
+},
+{
+"id": "w:לְתוֹךְ",
+"text": "לְתוֹךְ."
+},
+{
+"id": "w:הַמַּיִם",
+"text": "הַמַּיִם."
+},
+{
+"id": "w:וְהִצַּלְתִּי",
+"text": "וְהִצַּלְתִּי."
+},
+{
+"id": "w:אוֹתוֹ",
+"text": "אוֹתוֹ."
+},
+{
+"id": "w:רָצִיתִי",
+"text": "רָצִיתִי."
+}
+]
+},
+{
+"id": "W6",
+"direction": "single words for a child who asked how one word is read. each word alone, clear and friendly, falling tone like a full stop, at a normal speed and not stretched, and about a second of silence after each one. exactly as the vowel points say",
+"lines": [
+{
+"id": "w:לְהַחְזִיר",
+"text": "לְהַחְזִיר."
+},
+{
+"id": "w:לַמָּקוֹם",
+"text": "לַמָּקוֹם."
+},
+{
+"id": "w:אֲבָל",
+"text": "אֲבָל."
+},
+{
+"id": "w:רָטוֹב",
+"text": "רָטוֹב."
+},
+{
+"id": "w:תָּלִיתִי",
+"text": "תָּלִיתִי."
+},
+{
+"id": "w:לְיִיבּוּשׁ",
+"text": "לְיִיבּוּשׁ."
+},
+{
+"id": "w:מֵאֲחוֹרֵי",
+"text": "מֵאֲחוֹרֵי."
+},
+{
+"id": "w:הַגָּדוֹל",
+"text": "הַגָּדוֹל."
+},
+{
+"id": "w:יָדַעְתִּי",
+"text": "יָדַעְתִּי."
+},
+{
+"id": "w:אֵיךְ",
+"text": "אֵיךְ."
+},
+{
+"id": "w:לְסַפֵּר",
+"text": "לְסַפֵּר."
+},
+{
+"id": "w:לְנוֹעָה",
+"text": "לְנוֹעָה."
+}
+]
+}
+],
+"model": "gemini-2.5-flash-preview-tts",
+"voice": "Sulafat"
+}
