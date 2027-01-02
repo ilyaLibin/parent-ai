@@ -148,3 +148,48 @@ https://data.humdata.org/dataset/hotosm_isr_buildings (ODbL, updated
 2026-11-03), GeoParquet read with DuckDB: 1524 buildings touch the area,
 22 with `building_levels`, exactly the same 22 OSM ways and values as our
 Overpass download; the export has no `height` column at all. Nothing new.
+
+---
+
+# Facts per address from real-estate deals (`buildings.json`), 2027-01-02
+
+One record for each of the 1114 addresses (`addr:street` + `addr:housenumber`)
+of OSM buildings in the area (`karmelia-data/osm.json`, branch mcp/session-45):
+
+```
+{"street","num","floors":{floors in building: deals},"floor_max","floor_min",
+ "years":{year built: deals},"kinds":{kind of property as written: deals},
+ "deals":n,"sources":[...]}
+```
+
+No prices, deal dates, names or parcels are kept. `floors` is the deal's
+"floors in the building" (BUILDINGFLOORS, it seems to count floors above the
+ground floor: OSM `building:levels` is usually this + 1). `floor_min` /
+`floor_max` come from the floors of the flats sold ("קרקע" 0, "ראשונה" 1,
+"מרתף" -1, "קרקע וראשונה" = 0 and 1, "קומה 3", "מרתף -2"…; "גג", "ביניים",
+"מסד" are not numbered). Negative floors are kept: flats under the street on
+the slope. Street names are matched forgivingly (`nadlan_norm.py`: without
+שדרות/שד'/סמטת/שביל, leading ה, quotes, יי→י, וו→ו, word order: "דוד פינסקי" =
+"פינסקי דוד", "היינריך היינה" → "היינה", "דרך הים" → "הים"). House numbers
+must match exactly (14 ≠ 14א).
+
+## Source 1: OpenData "nadlan" (התמנון – מידע ציבורי לכל (ע"ר))
+
+- https://www.odata.org.il/dataset/nadlan — licence on the page: **Creative
+  Commons Attribution** (cc-by, http://www.opendefinition.org/licenses/cc-by).
+  "אוסף נתונים של כמליון עסקאות נדל"ן בישראל, כולל בין היתר כתובת, תאריך,
+  מחיר, סוג נכס וקומה". Attribution: התמנון – מידע ציבורי לכל (ע"ר), OpenData Israel.
+- The three `part N.csv` files (210 MB) have no house numbers for Haifa
+  (`fulladdress` empty), so the resource "ערים גדולות בלבד" (zip, 75 MB,
+  file `62630-חיפה.xlsx`, dated 2.2.2025, 62 631 Haifa deals 1998–2025, with
+  DISPLAYADRESS = street + number) was used.
+- 5864 deals on our streets with a number → **760 of 1114 addresses**, 734
+  with floors in building, 758 with year built, 66 with a flat below street
+  level (negative floor).
+
+Check against the 22 OSM buildings with `building:levels`: 13 have an address
+with deal floors (4 have no address in OSM, 5 have no deals). Pearson r = 0.79
+between OSM levels and the most frequent deal "floors in building"; equal 2/13,
+within 1 floor 10/13, equal to deals + 1: 7/13. Differences: שדרות הצבי 1
+(OSM 4, deals 6), שדרות הצבי 25 (5 vs 2), כלניות 3 (4 vs 2) — houses on a
+slope count differently from the street and from below.
