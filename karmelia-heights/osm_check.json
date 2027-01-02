@@ -1,0 +1,200 @@
+[
+ {
+  "osm": "way/124798302",
+  "lon": 34.98511,
+  "lat": 32.803988,
+  "levels": "4",
+  "height": null,
+  "gba_nearest_m": 9.36,
+  "gba_dist_m": 8.8
+ },
+ {
+  "osm": "way/168971557",
+  "lon": 34.980699,
+  "lat": 32.804451,
+  "levels": "3",
+  "height": null,
+  "gba_nearest_m": 5.54,
+  "gba_dist_m": 6.5
+ },
+ {
+  "osm": "way/168972644",
+  "lon": 34.978997,
+  "lat": 32.804535,
+  "levels": "2",
+  "height": null,
+  "gba_nearest_m": 2.06,
+  "gba_dist_m": 7.0
+ },
+ {
+  "osm": "way/168972651",
+  "lon": 34.980198,
+  "lat": 32.80368,
+  "levels": "2",
+  "height": null,
+  "gba_nearest_m": 5.54,
+  "gba_dist_m": 9.3
+ },
+ {
+  "osm": "way/168972657",
+  "lon": 34.979633,
+  "lat": 32.804274,
+  "levels": "4",
+  "height": null,
+  "gba_nearest_m": 5.35,
+  "gba_dist_m": 13.5
+ },
+ {
+  "osm": "way/168972666",
+  "lon": 34.978796,
+  "lat": 32.804637,
+  "levels": "2",
+  "height": null,
+  "gba_nearest_m": 2.09,
+  "gba_dist_m": 7.6
+ },
+ {
+  "osm": "way/168972691",
+  "lon": 34.979723,
+  "lat": 32.804466,
+  "levels": "5",
+  "height": null,
+  "gba_nearest_m": 3.87,
+  "gba_dist_m": 11.8
+ },
+ {
+  "osm": "way/168972696",
+  "lon": 34.980156,
+  "lat": 32.803297,
+  "levels": "3",
+  "height": null,
+  "gba_nearest_m": 5.01,
+  "gba_dist_m": 9.1
+ },
+ {
+  "osm": "way/168972700",
+  "lon": 34.980264,
+  "lat": 32.803842,
+  "levels": "3",
+  "height": null,
+  "gba_nearest_m": 5.54,
+  "gba_dist_m": 10.2
+ },
+ {
+  "osm": "way/168972711",
+  "lon": 34.982951,
+  "lat": 32.803035,
+  "levels": "4",
+  "height": null,
+  "gba_nearest_m": 9.1,
+  "gba_dist_m": 7.4
+ },
+ {
+  "osm": "way/168972751",
+  "lon": 34.978597,
+  "lat": 32.804749,
+  "levels": "1",
+  "height": null,
+  "gba_nearest_m": 4.22,
+  "gba_dist_m": 11.4
+ },
+ {
+  "osm": "way/168972761",
+  "lon": 34.978048,
+  "lat": 32.804849,
+  "levels": "2",
+  "height": null,
+  "gba_nearest_m": 8.14,
+  "gba_dist_m": 10.5
+ },
+ {
+  "osm": "way/170323375",
+  "lon": 34.982103,
+  "lat": 32.800008,
+  "levels": "4",
+  "height": null,
+  "gba_nearest_m": 6.66,
+  "gba_dist_m": 5.3
+ },
+ {
+  "osm": "way/170323385",
+  "lon": 34.982685,
+  "lat": 32.800404,
+  "levels": "3",
+  "height": "10.5",
+  "gba_nearest_m": 6.68,
+  "gba_dist_m": 9.6
+ },
+ {
+  "osm": "way/170323459",
+  "lon": 34.982669,
+  "lat": 32.80015,
+  "levels": "1",
+  "height": null,
+  "gba_nearest_m": 6.09,
+  "gba_dist_m": 8.7
+ },
+ {
+  "osm": "way/170671826",
+  "lon": 34.976207,
+  "lat": 32.802796,
+  "levels": "3",
+  "height": null,
+  "gba_nearest_m": 5.84,
+  "gba_dist_m": 7.9
+ },
+ {
+  "osm": "way/187965992",
+  "lon": 34.970468,
+  "lat": 32.790772,
+  "levels": "1",
+  "height": null,
+  "gba_nearest_m": 4.26,
+  "gba_dist_m": 4.2
+ },
+ {
+  "osm": "way/1106711179",
+  "lon": 34.967833,
+  "lat": 32.793773,
+  "levels": "1",
+  "height": null,
+  "gba_nearest_m": 5.77,
+  "gba_dist_m": 7.5
+ },
+ {
+  "osm": "way/1106711190",
+  "lon": 34.970351,
+  "lat": 32.79166,
+  "levels": "1",
+  "height": null,
+  "gba_nearest_m": 3.35,
+  "gba_dist_m": 4.0
+ },
+ {
+  "osm": "way/1106711205",
+  "lon": 34.965801,
+  "lat": 32.791267,
+  "levels": "1",
+  "height": null,
+  "gba_nearest_m": 7.79,
+  "gba_dist_m": 86.6
+ },
+ {
+  "osm": "way/1133799731",
+  "lon": 34.977427,
+  "lat": 32.804709,
+  "levels": "1",
+  "height": null,
+  "gba_nearest_m": 6.47,
+  "gba_dist_m": 24.7
+ },
+ {
+  "osm": "way/1133799732",
+  "lon": 34.977225,
+  "lat": 32.804679,
+  "levels": "8",
+  "height": null,
+  "gba_nearest_m": 6.47,
+  "gba_dist_m": 8.8
+ }
+]
