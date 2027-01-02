@@ -1,0 +1,265 @@
+[
+ {
+  "kind": "plaster_white",
+  "source": "Poly Haven",
+  "asset": "white_stucco",
+  "page": "https://polyhaven.com/a/white_stucco",
+  "licence": "CC0 1.0",
+  "authors": [
+   "Amal Kumar"
+  ],
+  "colour": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/white_stucco/white_stucco_diff_1k.jpg",
+   "quality": 82,
+   "bytes": 12196
+  },
+  "normal": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/white_stucco/white_stucco_nor_gl_1k.jpg",
+   "quality": 82,
+   "bytes": 20993
+  }
+ },
+ {
+  "kind": "stucco_cream",
+  "source": "Poly Haven",
+  "asset": "beige_wall_002",
+  "page": "https://polyhaven.com/a/beige_wall_002",
+  "licence": "CC0 1.0",
+  "authors": [
+   "Dimitrios Savva",
+   "Rico Cilliers"
+  ],
+  "colour": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/beige_wall_002/beige_wall_002_diff_1k.jpg",
+   "quality": 82,
+   "bytes": 21330
+  },
+  "normal": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/beige_wall_002/beige_wall_002_nor_gl_1k.jpg",
+   "quality": 82,
+   "bytes": 48325
+  }
+ },
+ {
+  "kind": "limestone_blocks",
+  "source": "Poly Haven",
+  "asset": "sandstone_blocks_08",
+  "page": "https://polyhaven.com/a/sandstone_blocks_08",
+  "licence": "CC0 1.0",
+  "authors": [
+   "Rob Tuytel"
+  ],
+  "colour": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sandstone_blocks_08/sandstone_blocks_08_diff_1k.jpg",
+   "quality": 82,
+   "bytes": 16769
+  },
+  "normal": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sandstone_blocks_08/sandstone_blocks_08_nor_gl_1k.jpg",
+   "quality": 82,
+   "bytes": 7152
+  }
+ },
+ {
+  "kind": "stone_tiles_beige",
+  "source": "Poly Haven",
+  "asset": "floor_tiles_08",
+  "page": "https://polyhaven.com/a/floor_tiles_08",
+  "licence": "CC0 1.0",
+  "authors": [
+   "Rob Tuytel"
+  ],
+  "colour": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/floor_tiles_08/floor_tiles_08_diff_1k.jpg",
+   "quality": 82,
+   "bytes": 34937
+  },
+  "normal": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/floor_tiles_08/floor_tiles_08_nor_gl_1k.jpg",
+   "quality": 82,
+   "bytes": 11870
+  }
+ },
+ {
+  "kind": "concrete_worn",
+  "source": "Poly Haven",
+  "asset": "concrete_floor_worn_001",
+  "page": "https://polyhaven.com/a/concrete_floor_worn_001",
+  "licence": "CC0 1.0",
+  "authors": [
+   "Dimitrios Savva",
+   "Rico Cilliers"
+  ],
+  "colour": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+   "quality": 82,
+   "bytes": 22469
+  },
+  "normal": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+   "quality": 82,
+   "bytes": 8379
+  }
+ },
+ {
+  "kind": "asphalt",
+  "source": "Poly Haven",
+  "asset": "asphalt_02",
+  "page": "https://polyhaven.com/a/asphalt_02",
+  "licence": "CC0 1.0",
+  "authors": [
+   "Rob Tuytel"
+  ],
+  "colour": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/asphalt_02/asphalt_02_diff_1k.jpg",
+   "quality": 82,
+   "bytes": 80060
+  },
+  "normal": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/asphalt_02/asphalt_02_nor_gl_1k.jpg",
+   "quality": 82,
+   "bytes": 49410
+  }
+ },
+ {
+  "kind": "pavers_grey",
+  "source": "Poly Haven",
+  "asset": "patterned_concrete_pavers",
+  "page": "https://polyhaven.com/a/patterned_concrete_pavers",
+  "licence": "CC0 1.0",
+  "authors": [
+   "Amal Kumar"
+  ],
+  "colour": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/patterned_concrete_pavers/patterned_concrete_pavers_diff_1k.jpg",
+   "quality": 82,
+   "bytes": 39314
+  },
+  "normal": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/patterned_concrete_pavers/patterned_concrete_pavers_nor_gl_1k.jpg",
+   "quality": 82,
+   "bytes": 38901
+  }
+ },
+ {
+  "kind": "retaining_wall",
+  "source": "Poly Haven",
+  "asset": "stone_wall",
+  "page": "https://polyhaven.com/a/stone_wall",
+  "licence": "CC0 1.0",
+  "authors": [
+   "Dario Barresi",
+   "Charlotte Baglioni"
+  ],
+  "colour": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/stone_wall/stone_wall_diff_1k.jpg",
+   "quality": 82,
+   "bytes": 61743
+  },
+  "normal": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/stone_wall/stone_wall_nor_gl_1k.jpg",
+   "quality": 82,
+   "bytes": 94056
+  }
+ },
+ {
+  "kind": "roof_tiles_red",
+  "source": "Poly Haven",
+  "asset": "clay_roof_tiles_02",
+  "page": "https://polyhaven.com/a/clay_roof_tiles_02",
+  "licence": "CC0 1.0",
+  "authors": [
+   "Amal Kumar"
+  ],
+  "colour": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/clay_roof_tiles_02/clay_roof_tiles_02_diff_1k.jpg",
+   "quality": 82,
+   "bytes": 64489
+  },
+  "normal": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/clay_roof_tiles_02/clay_roof_tiles_02_nor_gl_1k.jpg",
+   "quality": 82,
+   "bytes": 71298
+  }
+ },
+ {
+  "kind": "roof_coating",
+  "source": "Poly Haven",
+  "asset": "rough_concrete",
+  "page": "https://polyhaven.com/a/rough_concrete",
+  "licence": "CC0 1.0",
+  "authors": [
+   "Dimitrios Savva"
+  ],
+  "colour": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rough_concrete/rough_concrete_diff_1k.jpg",
+   "quality": 82,
+   "bytes": 67980
+  },
+  "normal": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rough_concrete/rough_concrete_nor_gl_1k.jpg",
+   "quality": 82,
+   "bytes": 107302
+  }
+ },
+ {
+  "kind": "grass_dry",
+  "source": "Poly Haven",
+  "asset": "withered_grass",
+  "page": "https://polyhaven.com/a/withered_grass",
+  "licence": "CC0 1.0",
+  "authors": [
+   "Charlotte Baglioni"
+  ],
+  "colour": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/withered_grass/withered_grass_diff_1k.jpg",
+   "quality": 82,
+   "bytes": 81221
+  },
+  "normal": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/withered_grass/withered_grass_nor_gl_1k.jpg",
+   "quality": 82,
+   "bytes": 85841
+  }
+ },
+ {
+  "kind": "forest_floor_pine",
+  "source": "Poly Haven",
+  "asset": "forrest_ground_03",
+  "page": "https://polyhaven.com/a/forrest_ground_03",
+  "licence": "CC0 1.0",
+  "authors": [
+   "Rob Tuytel"
+  ],
+  "colour": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/forrest_ground_03/forrest_ground_03_diff_1k.jpg",
+   "quality": 82,
+   "bytes": 81876
+  },
+  "normal": {
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/forrest_ground_03/forrest_ground_03_nor_gl_1k.jpg",
+   "quality": 82,
+   "bytes": 80206
+  }
+ },
+ {
+  "kind": "lawn",
+  "source": "ambientCG",
+  "asset": "Grass004",
+  "page": "https://ambientcg.com/view?id=Grass004",
+  "licence": "CC0 1.0",
+  "authors": [
+   "ambientCG (Lennart Demes)"
+  ],
+  "colour": {
+   "url": "https://ambientcg.com/get?file=Grass004_1K-JPG.zip#Grass004_1K-JPG_Color.jpg",
+   "quality": 82,
+   "bytes": 89394
+  },
+  "normal": {
+   "url": "https://ambientcg.com/get?file=Grass004_1K-JPG.zip#Grass004_1K-JPG_NormalGL.jpg",
+   "quality": 82,
+   "bytes": 77184
+  }
+ }
+]

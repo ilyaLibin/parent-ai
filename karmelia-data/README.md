@@ -62,7 +62,7 @@ So OSM gives footprints and addresses, but almost no heights/levels/colours: tak
 - Date: 2027-01-02. Script: `scripts/haifa.py`.
 - All output is GeoJSON in WGS84. ITM (EPSG:2039) sources were converted with pyproj. Kept: features that touch the area (shapely intersects), so polygons and lines reach past it.
 - Dropped for privacy: every field about a person or a phone (director/manager names, phones, fax, e-mail, contact name/phone, surveyor names in `blg_shimur`, editor names in `streets`, AED photos). The community centre field `שם` was dropped because it held a manager's name.
-- `haifa/karmelia_polygon`: the neighbourhood polygon `כרמליה` is in `neighborhood.geojson` (bounds 34.969, 32.7924, 34.9841, 32.8028).
+- The neighbourhood polygon `כרמליה` is in `neighborhood.geojson` (bounds 34.969, 32.7924, 34.9841, 32.8028).
 
 | file | portal id | format used | licence | features in the area |
 |---|---|---|---|---|
@@ -87,3 +87,26 @@ Not taken:
 - `schools` and `kindergarten`: copies of data.gov.il layers with **no licence stated** on either portal, so left out. The ODbL `education` layer covers the same schools and kindergartens.
 - `games`: not data — only a link to the Sammy Ofer stadium's match schedule page.
 - `data.gov.il "Other (Open)"` is not one of the named licences; the three files under it are kept apart in the table above so they can be dropped if needed.
+
+## textures/ — CC0 materials
+
+- Sources: Poly Haven (https://api.polyhaven.com/files/<id>, 1k JPG `Diffuse` + `nor_gl`) and ambientCG (https://ambientcg.com/get?file=<id>_1K-JPG.zip, `_Color` + `_NormalGL`)
+- Licence: CC0 1.0 (both sites). Attribution not required; credit line if wanted: "Textures from Poly Haven (polyhaven.com) and ambientCG (ambientcg.com), CC0".
+- Date: 2027-01-02. Script: `scripts/textures.py`. Details per file (asset id, page, authors, original URL, bytes): `textures/textures.json`.
+- Records: 13 materials × 2 maps = 26 JPGs, 512×512, quality 82, all under 150 KB (largest 107 KB). Normal maps are OpenGL (Y+).
+
+| kind | asset | notes |
+|---|---|---|
+| plaster_white | Poly Haven `white_stucco` | smooth white painted plaster |
+| stucco_cream | Poly Haven `beige_wall_002` | rough beige stucco; a bit dark, tint lighter for cream |
+| limestone_blocks | Poly Haven `sandstone_blocks_08` | cream ashlar blocks, closest to Jerusalem-stone cladding |
+| stone_tiles_beige | Poly Haven `floor_tiles_08` | beige square tiles |
+| concrete_worn | Poly Haven `concrete_floor_worn_001` | |
+| asphalt | Poly Haven `asphalt_02` | cracked road |
+| pavers_grey | Poly Haven `patterned_concrete_pavers` | grey interlocking pavers (the usual Israeli pavement) |
+| retaining_wall | Poly Haven `stone_wall` | natural rubble stone wall |
+| roof_tiles_red | Poly Haven `clay_roof_tiles_02` | orange-red clay tiles |
+| roof_coating | Poly Haven `rough_concrete` | no CC0 "white roof membrane" exists on either site; this light grey rough concrete is the stand-in |
+| grass_dry | Poly Haven `withered_grass` | dry grass on soil |
+| forest_floor_pine | Poly Haven `forrest_ground_03` | pine needles, soil |
+| lawn | ambientCG `Grass004` | green lawn |
