@@ -35,7 +35,7 @@ db.exec(`
     status TEXT NOT NULL,          -- ok | bad (could not be opened / failed checks; kept so the cursor moves on)
     error TEXT,
     at TEXT,                       -- UTC, as the site wrote it ('YYYY-MM-DD HH:MM:SS')
-    page TEXT,                     -- why | safa | lev | tanach
+    page TEXT,                     -- why | safa | lev | tanach | music | kria | any other [a-z0-9-]{1,30}
     kind TEXT,                     -- question | mistake | idea | comment
     lesson TEXT,
     words TEXT,
@@ -56,14 +56,17 @@ export interface BoxRow {
   c: string;
 }
 
-export const PAGES = ['why', 'safa', 'lev', 'tanach'] as const;
+/** Pages with their own headings. Any other page name of this shape is accepted too, with a general heading,
+ *  so a new section of the site never loses its words. */
+export const PAGES = ['why', 'safa', 'lev', 'tanach', 'music', 'kria'] as const;
+export const PAGE_NAME = /^[a-z0-9-]{1,30}$/;
 export const KINDS = ['question', 'mistake', 'idea', 'comment'] as const;
 export type Page = (typeof PAGES)[number];
 export type Kind = (typeof KINDS)[number];
 
 export interface Ask {
   at: string;
-  page: Page;
+  page: string; // one of PAGES, or another name matching PAGE_NAME
   kind: Kind;
   lesson: string;
   words: string;
@@ -156,14 +159,14 @@ export function validateAsk(obj: unknown): Ask {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('not an object');
   const o = obj as Record<string, unknown>;
   if (typeof o.at !== 'string' || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(o.at)) throw new Error('bad at');
-  if (!(PAGES as readonly unknown[]).includes(o.page)) throw new Error('bad page');
+  if (typeof o.page !== 'string' || !PAGE_NAME.test(o.page)) throw new Error('bad page');
   if (!(KINDS as readonly unknown[]).includes(o.kind)) throw new Error('bad kind');
   const lessonRaw = o.lesson ?? '';
   if (typeof lessonRaw !== 'string' || lessonRaw.length > MAX_LESSON) throw new Error('bad lesson');
   if (typeof o.words !== 'string' || o.words.length > MAX_WORDS) throw new Error('bad words');
   const words = cleanText(o.words);
   if (!words) throw new Error('empty words');
-  return { at: o.at, page: o.page as Page, kind: o.kind as Kind, lesson: cleanText(lessonRaw), words };
+  return { at: o.at, page: o.page, kind: o.kind as Kind, lesson: cleanText(lessonRaw), words };
 }
 
 /** Checks the box response's shape. Rows not above `after` (or the previous row) are ignored. */
@@ -230,11 +233,33 @@ const HEAD: Record<Page, Record<Kind, string>> = {
     comment: '💬 תגובה על תנ״ך',
     idea: '💡 רעיון לתנ״ך',
   },
+  music: {
+    question: '❓ שאלה על מוזיקה',
+    mistake: '🔎 דיווח על טעות במוזיקה',
+    comment: '💬 תגובה על מוזיקה',
+    idea: '💡 רעיון למוזיקה',
+  },
+  kria: {
+    question: '❓ שאלה על קריאה',
+    mistake: '🔎 דיווח על טעות בקריאה',
+    comment: '💬 תגובה על קריאה',
+    idea: '💡 רעיון לקריאה',
+  },
 };
 
-const head = (a: Ask): string => (HEAD[a.page] ?? HEAD_OLD)[a.kind] ?? HEAD_OLD.question;
+// A page the code doesn't know yet: a general heading with the page's name (checked against PAGE_NAME).
+const HEAD_GENERAL: Record<Kind, string> = {
+  question: '❓ שאלה',
+  mistake: '🔎 דיווח על טעות',
+  idea: '💡 רעיון',
+  comment: '💬 תגובה',
+};
+
+const known = (page: string): page is Page => (PAGES as readonly string[]).includes(page);
+const head = (a: Ask): string => (known(a.page) ? HEAD[a.page][a.kind] : `${HEAD_GENERAL[a.kind]} (${a.page})`);
 const showsLesson = (a: Ask): boolean => (a.kind === 'mistake' || a.kind === 'comment') && !!a.lesson;
-const lessonWord = (a: Ask): string => (a.page === 'lev' || a.page === 'tanach' ? 'סיפור' : 'שיעור');
+const LESSON_WORD: Partial<Record<Page, string>> = { lev: 'סיפור', tanach: 'סיפור', music: 'סיפור', kria: 'טקסט' };
+const lessonWord = (a: Ask): string => (known(a.page) && LESSON_WORD[a.page]) || 'שיעור';
 
 export function israelDay(ms: number): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit' }).format(ms);
@@ -310,6 +335,56 @@ function metaSet(key: string, value: string): void {
   db.prepare(`INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)`).run(key, value);
 }
 
+export const REFETCH_BAD_PAGE_KEY = 'reelbanana_refetch_bad_page';
+
+/**
+ * Once: rows stored as 'bad page' before unknown page names were accepted (music since 1.1.2027) are
+ * fetched again from the box and opened with today's checks. The box only gives ids above `after`, so this
+ * asks from just below the oldest such row, reads up to the newest, and touches only those rows: a row
+ * that now opens becomes status 'ok' with route/told_at still empty, so step 2 tells it like a new one;
+ * every other row in those pages (already stored and told) is ignored, so nothing is sent twice.
+ * The cursor of the normal fetch (the highest id stored) is not moved. Done is recorded in `_meta` only
+ * after a pass that reached the site; if the site is down it is tried again next run.
+ */
+async function refetchBadPages(key: CryptoKey, fetchFn: FetchBox, t: number, log: (m: string) => void): Promise<number> {
+  if (metaGet(REFETCH_BAD_PAGE_KEY)) return 0;
+  const ids = (db.prepare(`SELECT id FROM reelbanana_asks WHERE status = 'bad' AND error = 'bad page' ORDER BY id`).all() as { id: number }[]).map(
+    (r) => r.id,
+  );
+  if (!ids.length) {
+    metaSet(REFETCH_BAD_PAGE_KEY, 'none');
+    return 0;
+  }
+  const want = new Set(ids);
+  const newest = ids[ids.length - 1];
+  const revive = db.prepare(
+    `UPDATE reelbanana_asks SET status = 'ok', error = NULL, at = ?, page = ?, kind = ?, lesson = ?, words = ?, fetched_at = ?
+     WHERE id = ? AND status = 'bad' AND told_at IS NULL`,
+  );
+  const stillBad = db.prepare(`UPDATE reelbanana_asks SET error = ? WHERE id = ? AND status = 'bad'`);
+  let after = ids[0] - 1;
+  let revived = 0;
+  for (let page = 0; page < MAX_PAGES && after < newest; page++) {
+    const body = await fetchFn(after);
+    if (body === null) return revived; // the site isn't answering: try again next run
+    const rows = parseBox(body, after);
+    for (const row of rows) {
+      if (!want.has(row.id)) continue;
+      try {
+        const a = await openRow(key, row);
+        revived += revive.run(a.at, a.page, a.kind, a.lesson, a.words, t, row.id).changes;
+      } catch (err) {
+        stillBad.run(err instanceof Error ? err.message : 'error', row.id);
+      }
+    }
+    if (rows.length < MAX_ROWS) break;
+    after = rows[rows.length - 1].id;
+  }
+  metaSet(REFETCH_BAD_PAGE_KEY, `done ${new Date(t).toISOString()} revived ${revived} of ${ids.length}`);
+  log(`refetched 'bad page' rows: ${revived} of ${ids.length} now open`);
+  return revived;
+}
+
 export async function runOnce(deps: RunDeps): Promise<RunResult> {
   const fetchFn = deps.fetchBox ?? fetchBox;
   const send = deps.send ?? ((t: string) => sendTelegramTracked(t));
@@ -321,6 +396,11 @@ export async function runOnce(deps: RunDeps): Promise<RunResult> {
   const insert = db.prepare(
     `INSERT OR IGNORE INTO reelbanana_asks (id, status, error, at, page, kind, lesson, words, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
+  try {
+    result.fetched += await refetchBadPages(deps.key, fetchFn, now(), log);
+  } catch (err) {
+    log(`refetch of 'bad page' rows failed, will retry: ${err instanceof Error ? err.message : err}`);
+  }
   try {
     for (let page = 0; page < MAX_PAGES; page++) {
       const after = lastId();

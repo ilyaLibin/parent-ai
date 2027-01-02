@@ -54,7 +54,7 @@ const stored = () => db.prepare(`SELECT id, status, route, told_at, told_day, wo
 }[];
 
 beforeEach(() => {
-  db.exec(`DELETE FROM reelbanana_asks; DELETE FROM _meta WHERE key = 'reelbanana_summary_day'`);
+  db.exec(`DELETE FROM reelbanana_asks; DELETE FROM _meta WHERE key IN ('reelbanana_summary_day', 'reelbanana_refetch_bad_page')`);
 });
 
 test('the lock: round trip with a test key, and the id is bound as additional data', async () => {
@@ -71,7 +71,9 @@ test('the lock: round trip with a test key, and the id is bound as additional da
 test('checks shape and length', async () => {
   assert.throws(() => validateAsk({ ...ask(1), words: 'x'.repeat(201) }), /bad words/);
   assert.throws(() => validateAsk({ ...ask(1), kind: 'rm -rf' }), /bad kind/);
-  assert.throws(() => validateAsk({ ...ask(1), page: 'other' }), /bad page/);
+  assert.throws(() => validateAsk({ ...ask(1), page: 'Other' }), /bad page/);
+  assert.throws(() => validateAsk({ ...ask(1), page: 'x'.repeat(31) }), /bad page/);
+  assert.throws(() => validateAsk({ ...ask(1), page: 7 }), /bad page/);
   assert.throws(() => validateAsk({ ...ask(1), at: 'yesterday' }), /bad at/);
   assert.throws(() => validateAsk({ ...ask(1), words: '  ‮ ' }), /empty words/);
   assert.equal(validateAsk({ ...ask(1), words: 'a‮b\u0007c' }).words, 'abc');
@@ -237,9 +239,10 @@ test('lev and tanach: their own headings, the story shown for a mistake and a co
   // The summary names the section too.
   const sum = formatSummary([{ id: 3, ...validateAsk({ at, page: 'lev', kind: 'comment', lesson: 'דני', words: 'יפה' }) }])[0].text;
   assert.match(sum, /💬 תגובה על רגשות \(דני\) · #3/);
-  // Unknown pages and kinds are still refused.
-  assert.throws(() => validateAsk({ at, page: 'chesbon', kind: 'comment', words: 'x' }), /bad page/);
-  assert.throws(() => validateAsk({ at, page: 'Lev', kind: 'comment', words: 'x' }), /bad page/);
+  // Page names of another shape and unknown kinds are still refused.
+  for (const page of ['Lev', 'le v', 'lev/x', '', 'לב', 'a'.repeat(31), 'lev\n']) {
+    assert.throws(() => validateAsk({ at, page, kind: 'comment', words: 'x' }), /bad page/, page);
+  }
   assert.throws(() => validateAsk({ at, page: 'lev', kind: 'praise', words: 'x' }), /bad kind/);
 });
 
@@ -248,7 +251,7 @@ test('a lev row goes through: stored ok and told, words as plain data', async ()
   const s = site([
     await sealRow(pubJwk, 1, { at: '2026-12-29 07:00:00', page: 'lev', kind: 'mistake', lesson: 'הפחד של נועה', words: evil }),
     await sealRow(pubJwk, 2, { at: '2026-12-29 07:00:00', page: 'tanach', kind: 'comment', lesson: '', words: 'אהבתי' }),
-    await sealRow(pubJwk, 3, { at: '2026-12-29 07:00:00', page: 'math', kind: 'comment', lesson: '', words: 'x' }),
+    await sealRow(pubJwk, 3, { at: '2026-12-29 07:00:00', page: 'Math', kind: 'comment', lesson: '', words: 'x' }),
   ]);
   const o = outbox();
   await runOnce({ key, fetchBox: s, send: o.send, now: () => MORNING, log: quiet });
@@ -257,4 +260,95 @@ test('a lev row goes through: stored ok and told, words as plain data', async ()
   assert.equal(o.sent.length, 2);
   assert.deepEqual(o.sent[0].split('\n').slice(0, 4), ['🔎 דיווח על טעות ברגשות', 'סיפור: הפחד של נועה', '', evil]);
   assert.equal(o.sent[1].split('\n')[0], '💬 תגובה על תנ״ך');
+});
+
+test('music and kria: their own headings; music names the story, kria the text', () => {
+  const at = '2027-01-01 07:00:00';
+  const one = (page: string, kind: string, lesson = '') => formatSingle({ id: 9, ...validateAsk({ at, page, kind, lesson, words: 'מילים' }) }).split('\n');
+  assert.deepEqual(one('music', 'mistake', 'הכינור').slice(0, 2), ['🔎 דיווח על טעות במוזיקה', 'סיפור: הכינור']);
+  assert.equal(one('music', 'idea')[0], '💡 רעיון למוזיקה');
+  assert.deepEqual(one('music', 'comment', 'הכינור').slice(0, 2), ['💬 תגובה על מוזיקה', 'סיפור: הכינור']);
+  assert.equal(one('music', 'question')[0], '❓ שאלה על מוזיקה');
+  assert.deepEqual(one('kria', 'mistake', 'הדב והדבש').slice(0, 2), ['🔎 דיווח על טעות בקריאה', 'טקסט: הדב והדבש']);
+  assert.equal(one('kria', 'idea')[0], '💡 רעיון לקריאה');
+  assert.deepEqual(one('kria', 'comment', 'הדב').slice(0, 2), ['💬 תגובה על קריאה', 'טקסט: הדב']);
+  assert.equal(one('kria', 'question')[0], '❓ שאלה על קריאה');
+});
+
+test('a page the code does not know yet: accepted, general heading with its name, words kept', async () => {
+  const at = '2027-01-01 07:00:00';
+  const one = (page: string, kind: string, lesson = '') => formatSingle({ id: 9, ...validateAsk({ at, page, kind, lesson, words: 'מילים' }) }).split('\n');
+  assert.deepEqual(one('math', 'mistake', 'חיבור').slice(0, 2), ['🔎 דיווח על טעות (math)', 'שיעור: חיבור']);
+  assert.equal(one('math-2', 'idea')[0], '💡 רעיון (math-2)');
+  assert.equal(one('x9', 'comment')[0], '💬 תגובה (x9)');
+  assert.equal(one('a'.repeat(30), 'question')[0], `❓ שאלה (${'a'.repeat(30)})`);
+  const s = site([await sealRow(pubJwk, 1, { at, page: 'math', kind: 'idea', lesson: '', words: 'עוד חשבון' })]);
+  const o = outbox();
+  await runOnce({ key, fetchBox: s, send: o.send, now: () => MORNING, log: quiet });
+  assert.deepEqual(stored().map((a) => [a.id, a.status, a.words]), [[1, 'ok', 'עוד חשבון']]);
+  assert.deepEqual(o.sent[0].split('\n').slice(0, 3), ['💡 רעיון (math)', '', 'עוד חשבון']);
+});
+
+test("rows stored as 'bad page' are fetched again once, told once, nothing else sent twice", async () => {
+  const at = '2027-01-01 07:00:00';
+  // What the old code left: 1 and 4 told, 2/3 'bad page' (music), 5 bad for another reason, 6 'bad page' the box no longer has.
+  const rows = [
+    await sealRow(pubJwk, 1, ask(1)),
+    await sealRow(pubJwk, 2, { at, page: 'music', kind: 'idea', lesson: '', words: 'שיר חדש' }),
+    await sealRow(pubJwk, 3, { at, page: 'music', kind: 'mistake', lesson: 'הכינור', words: 'טעות בתו' }),
+    await sealRow(pubJwk, 4, ask(4)),
+    await sealRow(pubJwk, 5, { at: 'now', page: 'why', kind: 'question', words: 'x' }),
+    await sealRow(pubJwk, 7, { at, page: 'Kria', kind: 'idea', lesson: '', words: 'y' }),
+    await sealRow(pubJwk, 8, ask(8)),
+  ];
+  const ins = db.prepare(`INSERT INTO reelbanana_asks (id, status, error, at, page, kind, lesson, words, fetched_at, route, told_at, told_day) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`);
+  ins.run(1, 'ok', null, at, 'why', 'question', '', 'שאלה 1', 'single', 1, '2027-01-01');
+  ins.run(2, 'bad', 'bad page', null, null, null, null, null, null, null, null);
+  ins.run(3, 'bad', 'bad page', null, null, null, null, null, null, null, null);
+  ins.run(4, 'ok', null, at, 'why', 'question', '', 'שאלה 4', 'single', 1, '2027-01-01');
+  ins.run(5, 'bad', 'bad at', null, null, null, null, null, null, null, null);
+  ins.run(6, 'bad', 'bad page', null, null, null, null, null, null, null, null);
+  ins.run(7, 'bad', 'bad page', null, null, null, null, null, null, null, null);
+  const s = site(rows);
+  const o = outbox();
+  const logs: string[] = [];
+  const r = await runOnce({ key, fetchBox: s, send: o.send, now: () => MORNING, log: (m) => logs.push(m) });
+  // One pass from just below the oldest 'bad page' row, then the normal fetch from the highest id stored.
+  assert.deepEqual(s.calls, [1, 7]);
+  assert.equal(r.fetched, 3); // 2 and 3 again, 8 new
+  assert.deepEqual(o.sent.map((t) => t.split('\n')[0]), ['💡 רעיון למוזיקה', '🔎 דיווח על טעות במוזיקה', '❓ שאלה חדשה ללמה?']);
+  assert.equal(o.sent[1].split('\n')[1], 'סיפור: הכינור');
+  assert.deepEqual(
+    stored().map((a) => [a.id, a.status]),
+    [[1, 'ok'], [2, 'ok'], [3, 'ok'], [4, 'ok'], [5, 'bad'], [6, 'bad'], [7, 'bad'], [8, 'ok']],
+  );
+  assert.ok(logs.some((l) => l.includes('2 of 4')));
+  // Only once: the next run doesn't go back, and nothing is sent again.
+  await runOnce({ key, fetchBox: s, send: o.send, now: () => MORNING + 600_000, log: quiet });
+  assert.deepEqual(s.calls, [1, 7, 8]);
+  assert.equal(o.sent.length, 3);
+});
+
+test("the 'bad page' refetch waits when the site doesn't answer, and is done at once when there is nothing to fetch", async () => {
+  db.prepare(`INSERT INTO reelbanana_asks (id, status, error, fetched_at) VALUES (3, 'bad', 'bad page', 1)`).run();
+  let down = true;
+  const rows = [await sealRow(pubJwk, 3, { at: '2027-01-01 07:00:00', page: 'kria', kind: 'idea', lesson: '', words: 'לקרוא' })];
+  const calls: number[] = [];
+  const f: FetchBox = async (after) => {
+    calls.push(after);
+    return down ? null : { rows: rows.filter((r) => r.id > after) };
+  };
+  const o = outbox();
+  await runOnce({ key, fetchBox: f, send: o.send, now: () => MORNING, log: quiet });
+  assert.equal(o.sent.length, 0);
+  down = false;
+  await runOnce({ key, fetchBox: f, send: o.send, now: () => MORNING + 600_000, log: quiet });
+  assert.deepEqual(o.sent.map((t) => t.split('\n')[0]), ['💡 רעיון לקריאה']);
+  assert.deepEqual(calls, [2, 3, 2, 3]);
+  // Fresh DB: no bad rows → marked done without a call.
+  db.exec(`DELETE FROM reelbanana_asks; DELETE FROM _meta WHERE key = 'reelbanana_refetch_bad_page'`);
+  calls.length = 0;
+  await runOnce({ key, fetchBox: f, send: o.send, now: () => MORNING, log: quiet });
+  assert.deepEqual(calls, [0]);
+  assert.equal((db.prepare(`SELECT value FROM _meta WHERE key = 'reelbanana_refetch_bad_page'`).get() as { value: string }).value, 'none');
 });
