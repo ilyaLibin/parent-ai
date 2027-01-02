@@ -193,3 +193,45 @@ between OSM levels and the most frequent deal "floors in building"; equal 2/13,
 within 1 floor 10/13, equal to deals + 1: 7/13. Differences: שדרות הצבי 1
 (OSM 4, deals 6), שדרות הצבי 25 (5 vs 2), כלניות 3 (4 vs 2) — houses on a
 slope count differently from the street and from below.
+
+## Source 2: goinfo.co.il, "מחירי נדל"ן בחיפה"
+
+- https://goinfo.co.il/nadlan/חיפה.html → https://goinfo.co.il/assets/deals/חיפה.json
+  (29 383 deals 2021-08-01 … 2026-08-13; index https://goinfo.co.il/assets/deals/index.json,
+  source "רשות המסים - מאגר עסקאות הנדל"ן (nadlan.gov.il)"). Fields: date, price,
+  area, street, house number, block/parcel/sub-parcel, kind (`pt`), neighbourhood.
+  **No floor, no floors in building, no year built.** Only the kind of property
+  was taken (2286 deals on our streets → 420 addresses, 11 not in source 1).
+- Licence (https://goinfo.co.il/terms.html): the figures GoInfo computed
+  ("סכומים, ממוצעים, חציונים, ספירות…") are "משוחררים לשימוש חופשי, לרבות
+  שימוש מסחרי, תחת רישיון Creative Commons ייחוס 4.0 בינלאומי (CC BY 4.0),
+  בכפוף לציון GoInfo כמקור ולקישור לעמוד שממנו נלקחו הנתונים. רישיון זה חל על
+  הנתונים המחושבים בלבד. הוא אינו חל על: נתונים גולמיים שמקורם בגופים ציבוריים"
+  — the raw deals stay under the Tax Authority's terms.
+- Its deals 2021–2025 overlap source 1, so `deals` counts some deals twice.
+
+## Source 3: over.org.il
+
+- https://www.over.org.il/projects/deals and /sources/nadlan_gov_full are a
+  JavaScript app; "איסוף חלקי — בתהליך", no download file for the deals.
+- Not used. A lead for later: its public address lookup
+  (`/api/nadlan/address?city=חיפה&street=…&number=…`, one test call) returns
+  for the parcel a gazetteer row (`odata.gaztir_41720377`) with `floors_max`,
+  `building_year_min/max`, number of dwellings — building-level facts, but it
+  is a query API per address, not a download, and its licence was not
+  checked. It answered "The archive is busy" to `/api/nadlan/stats`.
+
+## Kinds found (all addresses together)
+
+דירה בבית קומות 2387, דירה 970, קרקע 50, דירת גן 48, משרד 38, קומבינציה 27,
+חנות 24, דירת גג 21, מחסנים 18, בנין 16, בית בודד 11, קרקע למגורים 11,
+קוטג' חד משפחתי 8, קוטג' דו משפחתי 5, דירת גג (פנטהאוז) 4, קוטג' טורי 3, …
+No deal is described as "מדורג" / "קוטג' מדורג": the stepped houses show up
+only as negative floors (66 addresses have a flat at -1 or lower).
+
+| source | addresses found (of 1114) | with floors in building | with year built | vs 22 OSM levels | licence |
+|---|---|---|---|---|---|
+| OpenData nadlan (התמנון) | 760 | 734 | 758 | 13 pairs, r = 0.79, ±1 floor 10/13 | CC BY |
+| goinfo.co.il | 420 (kinds only) | 0 | 0 | — | CC BY 4.0 for its computed figures; raw deals under the Tax Authority's terms |
+| over.org.il | — (no download) | — | — | — | not checked |
+| together | 771 | 734 | 758 | | |
