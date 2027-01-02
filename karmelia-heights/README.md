@@ -78,3 +78,73 @@ about 3 m per storey would give 12–24 m for 4–8 storeys; buildings on the
 Carmel slope are also often taller on the downhill side). Treat GBA heights as
 a rough relative guide; OSM coverage is too thin to replace it. No other open
 source without a login was tried.
+
+---
+
+# More sources, tested 2027-01-02
+
+Comparison: `compare.py osm_levels.json <file>.json` matches the 22 OSM
+buildings that have `building:levels` (`osm_levels.json`, OSM ways with geometry,
+Overpass, © OpenStreetMap contributors, ODbL) with the point inside the
+building (tallest if several), otherwise the nearest centre under 12 m, and
+prints Pearson r between levels and height.
+
+| source | buildings with a height in the area | r vs OSM floors (pairs) | licence |
+|---|---|---|---|
+| GBA.LoD1 (`heights.json`) | 1624 | 0.26 (21), median 2.2 m/floor | CC BY-NC 4.0 (heights), ODbL 1.0 (footprints) |
+| Microsoft GlobalMLBuildingFootprints (`microsoft.json`) | 0 of 1629 (all `height: -1`) | — | ODbL |
+| 3D-GloBFP (Che et al.) | not obtained (Figshare download 403) | — | CC BY 4.0 (Zenodo v4) |
+| ONEGEO | paid product, not tested | — | commercial, no bulk download |
+| HDX / HOT "Israel Buildings" | 22 with levels, 0 height (same as OSM) | same 22 buildings | ODbL |
+
+GBA pairs (levels → GBA m): 4→9.4, 3→5.5, 2→2.1, 2→5.5, 4→5.4, 2→2.1, 5→3.9,
+3→5.0, 3→5.5, 4→9.1, 1→4.2, 2→8.1, 4→6.7, 3→6.7, 1→6.1, 3→5.8, 1→4.3, 1→5.8,
+1→3.4, 1→7.8, 8→6.5; way/1133799731 (1 floor) had no match.
+
+## 1. Microsoft Global ML Building Footprints
+
+`dataset-links.csv` (https://minedbuildings.z5.web.core.windows.net/global-buildings/dataset-links.csv,
+release 2026-02-03, uploaded 2026-02-23): the area is in one zoom-9 quadkey,
+Israel `122112221` (13.2 MB). 1629 buildings have their centre in the area;
+**every one has `height: -1`** (no estimate). `microsoft.json` is therefore `[]`.
+Licence: ODbL (Open Data Commons Open Database License), as on the GitHub repo.
+
+## 2. 3D-GloBFP (Che et al. 2024, ESSD 16, 5357–5374)
+
+- Zenodo 10.5281/zenodo.11397014 now resolves to v4, record 15487006
+  (2025-05-22), licence "Creative Commons Attribution 4.0 International".
+  Zenodo holds only `data_links.txt`, `readme.txt`, `world_grid.zip`; the data
+  is on Figshare in 10 parts by grid id, split by grid tile, not by country.
+- The Figshare API lists the files; the tile holding Karmelia is
+  `1460_32.5_32.5_35.0_35.0_CY_IS.zip` (28 MB, lon 32.5–35.0, lat 32.5–35.0,
+  Cyprus + Israel) in part "grid ID 1300-1699", article 28890593,
+  https://ndownloader.figshare.com/files/54039737 .
+- The download answered **HTTP 403 Forbidden** from this Mac (Zenodo also
+  answered 403 "unusual traffic" to its API). Not retried with other tricks.
+  Downloading that one 28 MB zip in a normal browser should work; then
+  `compare.py` can be run on it.
+
+## 3. ONEGEO "3D building footprints of Israel" (look only)
+
+- Page: https://onegeo.co/data/regions/IL/ → map shop https://map.onegeo.co/?region=IL-Haifa
+  (building count and price only shown by JavaScript in the map; not read).
+- Offers GeoJSON (EPSG:4326) or Shapefile, attributes incl. height, heightScore,
+  levels, roof shape, material, area, volume, terrain elevation
+  (https://onegeo.co/docs/data/). "Only populated fields are returned."
+- Price: region packages priced in the map shop; API plans $50/month
+  (10 000 buildings) up to $9 600/year (https://onegeo.co/pricing/).
+- Licence (https://onegeo.co/legal/terms/): "a non-exclusive, non-transferable
+  license to access and use our content in commercial applications", "You may
+  not bulk download assets", derived data "copyrighted by ONEGEO"; geometry
+  partly from OSM (ODbL).
+- Heights: "Global Height", machine learning over "over 40 data sources"
+  incl. OSM (https://onegeo.co/data/); no Israel-specific source named.
+- Free sample: no Haifa sample; generic samples need name, organisation and
+  business email (https://onegeo.co/samples/). Not signed up.
+
+## HDX / HOT "Israel Buildings"
+
+https://data.humdata.org/dataset/hotosm_isr_buildings (ODbL, updated
+2026-11-03), GeoParquet read with DuckDB: 1524 buildings touch the area,
+22 with `building_levels`, exactly the same 22 OSM ways and values as our
+Overpass download; the export has no `height` column at all. Nothing new.
